@@ -35,6 +35,8 @@ export interface SettingsState {
   linkStatus: LinkStatus;
   /** Path of the feed (`/api/externalcalendars/<key>/ics`); the client adds its own origin. */
   linkPath: string | null;
+  /** True when a link exists but was not sent because the request did not arrive over HTTPS. */
+  linkWithheld: boolean;
   linkCreatedAt: string | null;
   lastFetchedOn: string | null;
   calendarName: string | null;
@@ -72,14 +74,31 @@ export function stateRevision(feed: FeedRow | null): string {
   return createHash('sha256').update(material).digest('base64url').slice(0, 22);
 }
 
-export function readState(db: Db, userId: number, secret: string | undefined | null): SettingsState {
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+/**
+ * Whether the link (a bearer secret) may be sent in this response. True behind the HTTPS ingress,
+ * which sets X-Forwarded-Proto and overwrites a client-supplied one, or on loopback. Plain HTTP on
+ * the published port is not: a passive observer would read the key. A client forging the header
+ * only exposes its own key to itself.
+ */
+export function transportIsSecure(headers: { get(name: string): string | null }): boolean {
+  const proto = headers.get('x-forwarded-proto')?.split(',')[0].trim().toLowerCase();
+  if (proto === 'https') return true;
+  if (proto) return false;
+  const host = headers.get('host')?.toLowerCase().replace(/:\d+$/, '') ?? '';
+  return LOOPBACK_HOSTS.has(host);
+}
+
+export function readState(db: Db, userId: number, secret: string | undefined | null, revealKey = true): SettingsState {
   const feed = getFeedForUser(db, userId);
   const active = !!feed && feed.enabled && !!feed.linkHash;
   const key = active ? revealLink(db, userId, secret) : null;
   return {
     enabled: active,
     linkStatus: !active ? 'off' : key ? 'active' : 'unreadable',
-    linkPath: key ? feedLinkPath(key) : null,
+    linkPath: key && revealKey ? feedLinkPath(key) : null,
+    linkWithheld: !!key && !revealKey,
     linkCreatedAt: active ? feed!.linkCreatedAt : null,
     lastFetchedOn: feed?.lastFetchedOn ?? null,
     calendarName: feed?.calendarName ?? null,
@@ -212,7 +231,8 @@ export function handleSettingsRequest(req: SettingsRequest, deps: SettingsDeps):
 
   const { db, secret, nowIso } = deps;
   const userId = req.userId;
-  const current = () => readState(db, userId, secret);
+  const secure = transportIsSecure(req.headers);
+  const current = () => readState(db, userId, secret, secure);
 
   if (method === 'GET') return json(200, { state: current() });
 

@@ -9,6 +9,7 @@ import {
   NO_ROW_REVISION,
   type SettingsRequest,
   type SettingsState,
+  transportIsSecure,
 } from './settings-api';
 import { findFeedByKey, getFeedForUser, issueLink } from './store';
 import { addUser, createTestDb, type TestDb } from './test-db';
@@ -18,7 +19,7 @@ import { addUser, createTestDb, type TestDb } from './test-db';
 
 const SECRET = 'test-secret-settings-0000000000000000000000';
 const HOST = 'tidrapport.example.test';
-const SAME_ORIGIN = { host: HOST, origin: `https://${HOST}`, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' };
+const SAME_ORIGIN = { host: HOST, origin: `https://${HOST}`, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json', 'x-forwarded-proto': 'https' };
 
 let t: TestDb;
 let logs: string[];
@@ -189,6 +190,39 @@ describe('link lifecycle', () => {
     expect(r.status).toBe(500);
     expect(r.json.error).toBe('server_misconfigured');
     expect(getFeedForUser(t.db, u.userId)).toBeNull();
+  });
+});
+
+describe('the link is only sent over HTTPS (phase E r2)', () => {
+  it('withholds the key on plain HTTP, for reads and for issuing, but still reports that a link exists', () => {
+    const u = addUser(t.db, 'anna');
+    const on = enable(u.userId);
+    const http = { ...SAME_ORIGIN, 'x-forwarded-proto': 'http' };
+    const read = call(u.userId, 'GET', undefined, http);
+    expect(read.status).toBe(200);
+    expect(read.json.state).toMatchObject({ linkStatus: 'active', linkPath: null, linkWithheld: true });
+    const re = call(u.userId, 'POST', { action: 'regenerate', revision: on.revision }, http);
+    expect(re.status).toBe(200);
+    expect(re.json.state).toMatchObject({ linkStatus: 'active', linkPath: null, linkWithheld: true });
+    expect(JSON.stringify(re.json)).not.toMatch(/externalcalendars/);
+    // Direct port, no proxy header, non-loopback host: withheld too.
+    const { 'x-forwarded-proto': _drop, ...direct } = SAME_ORIGIN;
+    expect(call(u.userId, 'GET', undefined, { ...direct, host: '192.168.0.10:3000' }).json.state.linkPath).toBeNull();
+    // Over HTTPS the link is back.
+    expect(call(u.userId, 'GET').json.state).toMatchObject({ linkWithheld: false, linkPath: expect.stringMatching(/^\/api\/externalcalendars\//) });
+  });
+
+  it('transportIsSecure: forwarded proto first, else loopback host only', () => {
+    const h = (o: Record<string, string>) => headers(o);
+    expect(transportIsSecure(h({ 'x-forwarded-proto': 'https', host: 'a.example' }))).toBe(true);
+    expect(transportIsSecure(h({ 'x-forwarded-proto': 'https, http' }))).toBe(true);
+    expect(transportIsSecure(h({ 'x-forwarded-proto': 'http', host: 'localhost:3000' }))).toBe(false);
+    expect(transportIsSecure(h({ host: 'localhost:3000' }))).toBe(true);
+    expect(transportIsSecure(h({ host: '127.0.0.1:3000' }))).toBe(true);
+    expect(transportIsSecure(h({ host: '[::1]:3000' }))).toBe(true);
+    expect(transportIsSecure(h({ host: '192.168.0.10:3000' }))).toBe(false);
+    expect(transportIsSecure(h({ host: 'localhost.evil.example' }))).toBe(false);
+    expect(transportIsSecure(h({}))).toBe(false);
   });
 });
 

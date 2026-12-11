@@ -450,7 +450,7 @@ export default function CalendarConnect() {
               <p id="calendar-feed-link-hint" className="mt-1 text-xs text-gray-500">
                 Dela inte länken – den som har den kan se ditt schema.
               </p>
-              {insecure && (
+              {(insecure || state?.linkWithheld) && (
                 <p role="alert" className="mt-2 rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-800">
                   Sidan är inte öppnad över en säker anslutning (HTTPS), så länken visas inte här. Öppna appen via HTTPS för att kopiera den.
                 </p>
