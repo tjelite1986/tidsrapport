@@ -47,7 +47,12 @@ describe('line folding', () => {
     for (const text of ['A'.repeat(300), 'å'.repeat(200), 'ä😀ö'.repeat(60), 'x' + '😀'.repeat(80)]) {
       const line = `DESCRIPTION:${text}`;
       const folded = foldLine(line);
-      for (const physical of folded.split('\r\n')) expect(octets(physical)).toBeLessThanOrEqual(75);
+      for (const physical of folded.split('\r\n')) {
+        expect(octets(physical)).toBeLessThanOrEqual(75);
+        // A physical line must be valid UTF-8 on its own: no half of an emoji's surrogate pair.
+        expect(Buffer.from(physical, 'utf8').toString('utf8')).toBe(physical);
+        expect(physical).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
+      }
       expect(folded.replace(/\r\n /g, '')).toBe(line);
     }
   });
