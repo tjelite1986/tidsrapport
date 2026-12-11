@@ -73,6 +73,9 @@ describe('concurrent regenerate / revoke (separate processes)', () => {
       expect(c.distinctHashes).toBeGreaterThan(20);
       expect(c.disabledSeen).toBeGreaterThan(0);
     }
+    if (process.env.CALENDAR_FEED_EVIDENCE) {
+      console.info('regen/revoke overlap', JSON.stringify(checkResults.map(({ checks, distinctHashes, disabledSeen }) => ({ checks, distinctHashes, disabledSeen }))));
+    }
     const keys: string[] = [first, ...results.flatMap((r) => (r.keys as string[]) ?? [])];
     expect(keys.length).toBe(1 + 150 + 150 + 100 + 100);
     expect(new Set(keys).size).toBe(keys.length);
@@ -99,17 +102,28 @@ describe('concurrent regenerate / revoke (separate processes)', () => {
     };
     t.db.prepare('SELECT id FROM time_entries').all().forEach((r: any, i) => t!.db.prepare('UPDATE time_entries SET date = ? WHERE id = ?').run(iso(i + 1), r.id));
 
-    const results = await Promise.all([
-      worker(['fetch', t.file, id, '40', SECRET, key]),
-      worker(['fetch', t.file, id, '40', SECRET, key]),
-      worker(['fetch', t.file, id, '40', SECRET, key]),
-      worker(['edit', t.file, id, '60', SECRET]),
-    ]);
-    // Three processes, 40 fetches each, each with its own limiter (60/h): all 200.
-    for (const f of results.filter((r) => r.mode === 'fetch')) {
-      expect(f.statuses).toEqual({ 200: 40 });
+    // Fetchers record a starting state and announce READY; the editor starts only then; the
+    // fetchers stop after the editor exited. So every edit happens while all three fetch.
+    let ready = 0;
+    let releaseEditor!: () => void;
+    const fetchersReady = new Promise<void>((r) => (releaseEditor = r));
+    const onReady = () => ++ready === 3 && releaseEditor();
+    const fetchers = [0, 1, 2].map(() => worker(['fetch', t!.file, id, '50000', SECRET, key], onReady));
+    await fetchersReady;
+    const editor = await worker(['edit', t.file, id, '60', SECRET]);
+    fs.writeFileSync(t.file + '.stop', '');
+    const results = await Promise.all(fetchers);
+    expect(editor.edits).toBe(60);
+    for (const f of results) {
+      expect(f.stoppedBySignal).toBe(true);
+      expect(Object.keys(f.statuses)).toEqual(['200']);
       expect(f.regressions).toBe(0);
     }
+    if (process.env.CALENDAR_FEED_EVIDENCE) {
+      console.info('fetch/edit overlap', JSON.stringify(results.map(({ fetches, increases, statuses }) => ({ fetches, increases, statuses }))));
+    }
+    // Proof of overlap: fetchers saw SEQUENCE rise while the editor ran.
+    expect(results.reduce((n, f) => n + f.increases, 0)).toBeGreaterThan(0);
     const seqs = t.db.prepare('SELECT uid, sequence FROM calendar_feed_items').all() as { uid: string; sequence: number }[];
     expect(seqs.length).toBe(4);
     expect(seqs.some((s) => s.sequence > 0)).toBe(true);

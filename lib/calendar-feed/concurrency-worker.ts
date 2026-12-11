@@ -67,29 +67,47 @@ if (mode === 'regen' || mode === 'mixed') {
   result.violations = violations.slice(0, 10);
   result.violationCount = violations.length;
 } else if (mode === 'fetch') {
+  // One fetch to record the starting state, then READY; the test starts the editor only after
+  // every fetcher is ready, and fetchers keep going until the stop file (written after the
+  // editor exited), with `iterations` ms as a safety cap. A fresh limiter per fetch: the
+  // per-feed limit (60/h) is tested in handler.test.ts and would turn this loop into 429s.
   const key = extra;
-  const limiters = createFeedLimiters();
+  const stopFile = file + '.stop';
+  const stopAt = Date.now() + iterations;
   const statuses: Record<string, number> = {};
   const seqByUid = new Map<string, number>();
   let regressions = 0;
-  for (let i = 0; i < iterations; i++) {
+  let increases = 0;
+  let fetches = 0;
+  const fetchOnce = () => {
     const r = handleFeedRequest(
       { method: 'GET', key, headers: { get: () => null } },
-      { db, limiters, nowMs: Date.now(), logError: () => {} }
+      { db, limiters: createFeedLimiters(), nowMs: Date.now(), logError: () => {} }
     );
+    fetches++;
     statuses[r.status] = (statuses[r.status] ?? 0) + 1;
-    if (r.status !== 200 || !r.body) continue;
+    if (r.status !== 200 || !r.body) return;
     for (const m of r.body.matchAll(/UID:(\S+)\r\nDTSTAMP:\S+\r\nLAST-MODIFIED:\S+\r\nSEQUENCE:(\d+)/g)) {
       const seq = Number(m[2]);
-      if (seq < (seqByUid.get(m[1]) ?? -1)) regressions++;
+      const prev = seqByUid.get(m[1]);
+      if (prev !== undefined && seq < prev) regressions++;
+      if (prev !== undefined && seq > prev) increases++;
       seqByUid.set(m[1], seq);
     }
+  };
+  fetchOnce();
+  process.stdout.write('READY\n');
+  while (Date.now() < stopAt && !fs.existsSync(stopFile)) {
+    fetchOnce();
     // Spread fetches out a little so edits land in between.
     const until = Date.now() + 2;
     while (Date.now() < until) {}
   }
+  result.stoppedBySignal = fs.existsSync(stopFile);
+  result.fetches = fetches;
   result.statuses = statuses;
   result.regressions = regressions;
+  result.increases = increases;
 } else if (mode === 'edit') {
   const ids = (db.prepare('SELECT id FROM time_entries WHERE user_id = ?').all(userId) as { id: number }[]).map((r) => r.id);
   const times = ['06:00', '07:00', '08:00', '09:00', '10:00'];
