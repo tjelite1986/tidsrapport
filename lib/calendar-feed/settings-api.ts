@@ -60,6 +60,8 @@ export interface SettingsDeps {
   secret: string | undefined | null;
   nowIso: string;
   logError?: (message: string) => void;
+  /** The app's public URL (NEXTAUTH_URL); decides whether the link may be sent, see transportIsSecure. */
+  publicUrl?: string | null;
 }
 
 export const NO_ROW_REVISION = 'none';
@@ -76,18 +78,37 @@ export function stateRevision(feed: FeedRow | null): string {
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 
+function hostName(hostWithPort: string): string {
+  return hostWithPort.toLowerCase().replace(/:\d+$/, '');
+}
+
 /**
- * Whether the link (a bearer secret) may be sent in this response. True behind the HTTPS ingress,
- * which sets X-Forwarded-Proto and overwrites a client-supplied one, or on loopback. Plain HTTP on
- * the published port is not: a passive observer would read the key. A client forging the header
- * only exposes its own key to itself.
+ * Whether the link (a bearer secret) may be sent in this response. Decided from the configured
+ * public URL (NEXTAUTH_URL), not from request headers alone, because Next.js itself fills in a
+ * missing X-Forwarded-Proto with "http":
+ * - https public URL: only when the ingress says https (Traefik sets and overwrites the header).
+ *   A request on the published HTTP port arrives as "http" and gets no key.
+ * - http public URL on a loopback host (the local Docker quick start): only when the request is
+ *   addressed to a loopback host as well, so a LAN client of the same port gets no key.
+ * - anything else (plain HTTP on a LAN address, or no public URL): never.
+ * Residual: an active attacker on a plain-HTTP path can forge the header, but such an attacker
+ * already reads the password and session cookie; deployments must not publish the HTTP port.
  */
-export function transportIsSecure(headers: { get(name: string): string | null }): boolean {
-  const proto = headers.get('x-forwarded-proto')?.split(',')[0].trim().toLowerCase();
-  if (proto === 'https') return true;
-  if (proto) return false;
-  const host = headers.get('host')?.toLowerCase().replace(/:\d+$/, '') ?? '';
-  return LOOPBACK_HOSTS.has(host);
+export function transportIsSecure(headers: { get(name: string): string | null }, publicUrl: string | null | undefined): boolean {
+  let configured: URL;
+  try {
+    configured = new URL(publicUrl ?? '');
+  } catch {
+    return false;
+  }
+  if (configured.protocol === 'https:') {
+    const proto = headers.get('x-forwarded-proto')?.split(',')[0].trim().toLowerCase();
+    return proto === 'https';
+  }
+  if (configured.protocol === 'http:' && LOOPBACK_HOSTS.has(hostName(configured.host))) {
+    return LOOPBACK_HOSTS.has(hostName(headers.get('host') ?? ''));
+  }
+  return false;
 }
 
 export function readState(db: Db, userId: number, secret: string | undefined | null, revealKey = true): SettingsState {
@@ -231,7 +252,7 @@ export function handleSettingsRequest(req: SettingsRequest, deps: SettingsDeps):
 
   const { db, secret, nowIso } = deps;
   const userId = req.userId;
-  const secure = transportIsSecure(req.headers);
+  const secure = transportIsSecure(req.headers, deps.publicUrl);
   const current = () => readState(db, userId, secret, secure);
 
   if (method === 'GET') return json(200, { state: current() });

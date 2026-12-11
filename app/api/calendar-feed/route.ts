@@ -33,6 +33,7 @@ async function handle(req: Request): Promise<Response> {
     {
       db: feedDb,
       secret: process.env.NEXTAUTH_SECRET,
+      publicUrl: process.env.NEXTAUTH_URL,
       nowIso: new Date().toISOString(),
       logError: (m) => console.error(m),
     }

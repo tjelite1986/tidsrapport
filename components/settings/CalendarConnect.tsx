@@ -459,23 +459,26 @@ export default function CalendarConnect() {
                 <button
                   type="button"
                   onClick={() => setRevealed((v) => !v)}
+                  disabled={!fullUrl}
                   aria-controls="calendar-feed-link"
                   aria-pressed={revealed}
-                  className="min-h-[44px] rounded-lg border border-blue-300 px-3 text-sm font-medium text-blue-700 hover:bg-blue-50"
+                  className="min-h-[44px] rounded-lg border border-blue-300 px-3 text-sm font-medium text-blue-700 hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {revealed ? 'Dölj länk' : 'Visa länk'}
                 </button>
                 <button
                   type="button"
                   onClick={copyLink}
-                  className="btn-3d min-h-[44px] rounded-lg bg-blue-600 px-3 text-sm font-semibold text-white hover:bg-blue-700"
+                  disabled={!fullUrl}
+                  className="btn-3d min-h-[44px] rounded-lg bg-blue-600 px-3 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   Kopiera länk
                 </button>
                 <button
                   type="button"
                   onClick={openInApple}
-                  className="min-h-[44px] rounded-lg border border-blue-300 px-3 text-sm font-medium text-blue-700 hover:bg-blue-50"
+                  disabled={!fullUrl}
+                  className="min-h-[44px] rounded-lg border border-blue-300 px-3 text-sm font-medium text-blue-700 hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   Öppna i Apple Kalender
                 </button>

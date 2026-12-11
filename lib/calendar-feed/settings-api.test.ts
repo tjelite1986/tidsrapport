@@ -34,9 +34,9 @@ function headers(h: Record<string, string>) {
   return { get: (name: string) => lower[name.toLowerCase()] ?? null };
 }
 
-function call(userId: number | null, method: string, body?: unknown, h: Record<string, string> = SAME_ORIGIN, secret: string | null = SECRET) {
+function call(userId: number | null, method: string, body?: unknown, h: Record<string, string> = SAME_ORIGIN, secret: string | null = SECRET, publicUrl: string | null = `https://${HOST}`) {
   const req: SettingsRequest = { method, headers: headers(h), userId, body };
-  const r = handleSettingsRequest(req, { db: t.db, secret, nowIso: '2026-12-11T09:00:00.000Z', logError: (m) => logs.push(m) });
+  const r = handleSettingsRequest(req, { db: t.db, secret, nowIso: '2026-12-11T09:00:00.000Z', logError: (m) => logs.push(m), publicUrl });
   return { status: r.status, headers: r.headers, json: r.body ? JSON.parse(r.body) : null };
 }
 
@@ -205,24 +205,40 @@ describe('the link is only sent over HTTPS (phase E r2)', () => {
     expect(re.status).toBe(200);
     expect(re.json.state).toMatchObject({ linkStatus: 'active', linkPath: null, linkWithheld: true });
     expect(JSON.stringify(re.json)).not.toMatch(/externalcalendars/);
-    // Direct port, no proxy header, non-loopback host: withheld too.
-    const { 'x-forwarded-proto': _drop, ...direct } = SAME_ORIGIN;
-    expect(call(u.userId, 'GET', undefined, { ...direct, host: '192.168.0.10:3000' }).json.state.linkPath).toBeNull();
     // Over HTTPS the link is back.
     expect(call(u.userId, 'GET').json.state).toMatchObject({ linkWithheld: false, linkPath: expect.stringMatching(/^\/api\/externalcalendars\//) });
   });
 
-  it('transportIsSecure: forwarded proto first, else loopback host only', () => {
+  it('the local http://localhost quick start shows the link; the same port reached over the LAN does not', () => {
+    const u = addUser(t.db, 'anna');
+    const local = 'http://localhost:3000';
+    // Next.js fills in X-Forwarded-Proto: http on a direct request.
+    const viaLoopback = { ...SAME_ORIGIN, host: 'localhost:3000', 'x-forwarded-proto': 'http' };
+    const s0 = call(u.userId, 'GET', undefined, viaLoopback, SECRET, local).json.state;
+    const on = call(u.userId, 'POST', { action: 'enable', revision: s0.revision }, viaLoopback, SECRET, local);
+    expect(on.status).toBe(200);
+    expect(on.json.state).toMatchObject({ linkStatus: 'active', linkWithheld: false, linkPath: expect.stringMatching(/^\/api\/externalcalendars\//) });
+    const viaLan = { ...SAME_ORIGIN, host: '192.168.0.10:3000', 'x-forwarded-proto': 'http' };
+    expect(call(u.userId, 'GET', undefined, viaLan, SECRET, local).json.state).toMatchObject({ linkPath: null, linkWithheld: true });
+  });
+
+  it('transportIsSecure follows the configured public URL', () => {
     const h = (o: Record<string, string>) => headers(o);
-    expect(transportIsSecure(h({ 'x-forwarded-proto': 'https', host: 'a.example' }))).toBe(true);
-    expect(transportIsSecure(h({ 'x-forwarded-proto': 'https, http' }))).toBe(true);
-    expect(transportIsSecure(h({ 'x-forwarded-proto': 'http', host: 'localhost:3000' }))).toBe(false);
-    expect(transportIsSecure(h({ host: 'localhost:3000' }))).toBe(true);
-    expect(transportIsSecure(h({ host: '127.0.0.1:3000' }))).toBe(true);
-    expect(transportIsSecure(h({ host: '[::1]:3000' }))).toBe(true);
-    expect(transportIsSecure(h({ host: '192.168.0.10:3000' }))).toBe(false);
-    expect(transportIsSecure(h({ host: 'localhost.evil.example' }))).toBe(false);
-    expect(transportIsSecure(h({}))).toBe(false);
+    const pub = 'https://tidrapport.example.test';
+    expect(transportIsSecure(h({ 'x-forwarded-proto': 'https', host: 'a.example' }), pub)).toBe(true);
+    expect(transportIsSecure(h({ 'x-forwarded-proto': 'https, http' }), pub)).toBe(true);
+    expect(transportIsSecure(h({ 'x-forwarded-proto': 'http', host: 'localhost:3000' }), pub)).toBe(false);
+    expect(transportIsSecure(h({ host: 'localhost:3000' }), pub)).toBe(false);
+    const local = 'http://localhost:3000';
+    expect(transportIsSecure(h({ host: 'localhost:3000', 'x-forwarded-proto': 'http' }), local)).toBe(true);
+    expect(transportIsSecure(h({ host: '127.0.0.1:3000' }), local)).toBe(true);
+    expect(transportIsSecure(h({ host: '[::1]:3000' }), local)).toBe(true);
+    expect(transportIsSecure(h({ host: '192.168.0.10:3000' }), local)).toBe(false);
+    expect(transportIsSecure(h({ host: 'localhost.evil.example' }), local)).toBe(false);
+    // Plain HTTP on a LAN address, or no/invalid public URL: never.
+    expect(transportIsSecure(h({ host: '192.168.0.10:3000' }), 'http://192.168.0.10:3000')).toBe(false);
+    expect(transportIsSecure(h({ 'x-forwarded-proto': 'https' }), undefined)).toBe(false);
+    expect(transportIsSecure(h({ 'x-forwarded-proto': 'https' }), 'not a url')).toBe(false);
   });
 });
 
