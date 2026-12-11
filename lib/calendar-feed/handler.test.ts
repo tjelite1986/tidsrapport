@@ -56,6 +56,127 @@ describe('user isolation', () => {
     expect(fetchFeed(t.db, ka, { nowMs: NOW + 120_000 }).body).toBe(a1);
   });
 
+  // C09-C11: both users opt in to vacation, calendar events and rotation, and both have data of
+  // the type under test, so a test cannot pass because the type is switched off. Each feed must
+  // show its own rows (the opt-in is live), none of the other user's, and A's body must be
+  // byte-identical before and after B's rows exist.
+  function optInEverything(userId: number) {
+    savePreferences(
+      t.db,
+      userId,
+      { calendarName: null, preferences: { ...DEFAULT_PREFERENCES, includeRotation: true, includeVacation: true, includeCalendarEvents: true } },
+      '2026-12-01T00:00:00Z'
+    );
+  }
+  function twoOptedInUsers() {
+    const a = addUser(t.db, 'anna');
+    const b = addUser(t.db, 'bo');
+    const ka = issueLink(t.db, a.userId, SECRET, '2026-12-01T00:00:00Z');
+    const kb = issueLink(t.db, b.userId, SECRET, '2026-12-01T00:00:00Z');
+    optInEverything(a.userId);
+    optInEverything(b.userId);
+    for (const u of [a, b]) {
+      const p = getFeedForUser(t.db, u.userId)!.preferences;
+      expect(p.includeVacation && p.includeCalendarEvents && p.includeRotation).toBe(true);
+    }
+    const ns = (u: { userId: number }) => getFeedForUser(t.db, u.userId)!.uidNamespace;
+    return { a, b, ka, kb, nsA: ns(a), nsB: ns(b) };
+  }
+  const addVacation = (userId: number, dates: string[]) => {
+    for (const d of dates) t.db.prepare('INSERT INTO vacation_days (user_id, date) VALUES (?, ?)').run(userId, d);
+  };
+  const addEvent = (userId: number, date: string, title: string, recurrence = 'none', times: [string, string] | null = ['10:00', '11:00']) =>
+    Number(
+      t.db
+        .prepare(
+          "INSERT INTO calendar_events (user_id, date, start_time, end_time, title, note, created_at, recurrence) VALUES (?, ?, ?, ?, ?, NULL, '2026-11-01', ?)"
+        )
+        .run(userId, date, times?.[0] ?? null, times?.[1] ?? null, title, recurrence).lastInsertRowid
+    );
+  const addShift = (userId: number, dayOfWeek: number, weekType: number, start: string, end: string) =>
+    t.db
+      .prepare('INSERT INTO weekly_schedule (user_id, day_of_week, start_time, end_time, break_minutes, week_type) VALUES (?, ?, ?, ?, 30, ?)')
+      .run(userId, dayOfWeek, start, end, weekType);
+  const setReference = (userId: number, date: string) =>
+    t.db.prepare('UPDATE user_settings SET schedule_reference_date = ?, schedule_week_count = 2 WHERE user_id = ?').run(date, userId);
+  const uidsWith = (events: Map<string, unknown>, prefix: string) => [...events.keys()].filter((u) => u.startsWith(prefix)).sort();
+
+  it("vacation (C09): each feed shows only its own user's vacation runs", () => {
+    const { a, b, ka, kb, nsA, nsB } = twoOptedInUsers();
+    addVacation(a.userId, ['2026-12-21', '2026-12-22', '2026-12-23']);
+    const before = fetchFeed(t.db, ka, { nowMs: NOW }).body!;
+    addVacation(b.userId, ['2026-12-28', '2026-12-29', '2026-12-30', '2027-01-04']);
+
+    const ea = parseEvents(fetchFeed(t.db, ka, { nowMs: NOW + 60_000 }).body!);
+    const eb = parseEvents(fetchFeed(t.db, kb, { nowMs: NOW + 60_000 }).body!);
+    expect(uidsWith(ea, 'vac-')).toEqual([`vac-${nsA}-20261221@tidrapport.mecloud.win`]);
+    expect(ea.get(`vac-${nsA}-20261221@tidrapport.mecloud.win`)!.dtend).toBe('20261224');
+    expect(uidsWith(eb, 'vac-')).toEqual([`vac-${nsB}-20261228@tidrapport.mecloud.win`, `vac-${nsB}-20270104@tidrapport.mecloud.win`]);
+    expect(eb.get(`vac-${nsB}-20261228@tidrapport.mecloud.win`)!.dtend).toBe('20261231');
+    expect(fetchFeed(t.db, ka, { nowMs: NOW + 120_000 }).body).toBe(before);
+  });
+
+  it("calendar events (C10): each feed shows only its own user's events, single and recurring", () => {
+    const { a, b, ka, kb, nsA, nsB } = twoOptedInUsers();
+    const a1 = addEvent(a.userId, '2026-12-17', 'Anna tandlakare');
+    const a2 = addEvent(a.userId, '2026-11-02', 'Anna kor', 'weekly', ['18:00', '20:00']);
+    const before = fetchFeed(t.db, ka, { nowMs: NOW }).body!;
+    const b1 = addEvent(b.userId, '2026-12-18', 'Bo hemligt mote', 'none', null);
+    const b2 = addEvent(b.userId, '2026-11-01', 'Bo traning', 'weekly');
+
+    const ba = fetchFeed(t.db, ka, { nowMs: NOW + 60_000 }).body!;
+    const bb = fetchFeed(t.db, kb, { nowMs: NOW + 60_000 }).body!;
+    const ea = parseEvents(ba);
+    const eb = parseEvents(bb);
+    const idsIn = (events: Map<string, unknown>, ns: string) =>
+      [...new Set(uidsWith(events, 'ev-').map((u) => u.slice(`ev-${ns}-`.length).split('-')[0]))].map(Number).sort((x, y) => x - y);
+    expect(idsIn(ea, nsA)).toEqual([a1, a2]);
+    expect(idsIn(eb, nsB)).toEqual([b1, b2]);
+    for (const u of uidsWith(ea, 'ev-')) expect(u.startsWith(`ev-${nsA}-`)).toBe(true);
+    for (const u of uidsWith(eb, 'ev-')) expect(u.startsWith(`ev-${nsB}-`)).toBe(true);
+    expect(ba).toContain('Anna tandlakare');
+    expect(ba).toContain('Anna kor');
+    expect(bb).toContain('Bo hemligt mote');
+    expect(bb).toContain('Bo traning');
+    for (const s of ['Bo hemligt', 'Bo traning']) expect(ba).not.toContain(s);
+    for (const s of ['Anna tandlakare', 'Anna kor']) expect(bb).not.toContain(s);
+    expect(fetchFeed(t.db, ka, { nowMs: NOW + 120_000 }).body).toBe(ba);
+    expect(ba).toBe(before);
+  });
+
+  it("rotation (C11): each feed projects only its own user's weekly schedule", () => {
+    const { a, b, ka, kb } = twoOptedInUsers();
+    // A: Monday and Saturday 07:00-15:00 in both weeks, rotation from 2026-11-30. B: Monday-Friday
+    // 13:00-21:30, rotation from 2026-12-14, so B projects nothing before that date even though
+    // today (2026-12-11) is a Friday. The whole window is CET (UTC+1): A starts at 060000Z, B at 120000Z.
+    setReference(a.userId, '2026-11-30');
+    for (const wt of [0, 1]) for (const dow of [0, 5]) addShift(a.userId, dow, wt, '07:00', '15:00');
+    const before = fetchFeed(t.db, ka, { nowMs: NOW }).body!;
+    setReference(b.userId, '2026-12-14');
+    for (const wt of [0, 1]) for (const dow of [0, 1, 2, 3, 4]) addShift(b.userId, dow, wt, '13:00', '21:30');
+
+    const shifts = (key: string) =>
+      [...parseEvents(fetchFeed(t.db, key, { nowMs: NOW + 60_000 }).body!).values()]
+        .filter((e) => e.uid.startsWith('day-'))
+        .map((e) => ({ date: `${e.dtstart.slice(0, 4)}-${e.dtstart.slice(4, 6)}-${e.dtstart.slice(6, 8)}`, start: e.dtstart.slice(8) }));
+    const dow = (date: string) => (new Date(date + 'T12:00:00Z').getUTCDay() + 6) % 7;
+    const sa = shifts(ka);
+    const sb = shifts(kb);
+    expect(sa.length).toBeGreaterThan(20);
+    expect(sb.length).toBeGreaterThan(50);
+    expect(sa.map((s) => s.date)).toContain('2026-12-12');
+    expect(sb.map((s) => s.date).sort()[0]).toBe('2026-12-14');
+    for (const s of sa) {
+      expect([0, 5]).toContain(dow(s.date));
+      expect(s.start).toBe('T060000Z');
+    }
+    for (const s of sb) {
+      expect([0, 1, 2, 3, 4]).toContain(dow(s.date));
+      expect(s.start).toBe('T120000Z');
+    }
+    expect(fetchFeed(t.db, ka, { nowMs: NOW + 120_000 }).body).toBe(before);
+  });
+
   it('every collect query is bound to user_id', async () => {
     const fs = await import('fs');
     const src = fs.readFileSync(new URL('./collect.ts', import.meta.url), 'utf8');

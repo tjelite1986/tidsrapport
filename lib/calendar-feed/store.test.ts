@@ -82,6 +82,88 @@ describe('issueLink / revokeLink', () => {
     expect(getFeedForUser(t.db, u.userId)).toBeNull();
   });
 
+});
+
+// Sabotage C07 (run 1) removed the early guard and survived: encryptLinkKey throws inside the
+// IMMEDIATE transaction, so the row rolled back and the observable DB state was the same. These
+// tests pin both layers separately: the guard fails before the database is touched, and the
+// transaction alone leaves nothing behind when the encryption step fails.
+describe('issueLink without NEXTAUTH_SECRET (C07)', () => {
+  const MISSING = [undefined, null, ''] as const;
+
+  it('fails before touching the database: no statement, no transaction, no write lock', () => {
+    const u = addUser(t.db, 'anna');
+    const prepare = t.db.prepare.bind(t.db);
+    const transaction = t.db.transaction.bind(t.db);
+    let statements = 0;
+    let transactions = 0;
+    t.db.prepare = ((sql: string) => {
+      statements++;
+      return prepare(sql);
+    }) as typeof t.db.prepare;
+    t.db.transaction = ((fn: (...a: unknown[]) => unknown) => {
+      transactions++;
+      return transaction(fn);
+    }) as typeof t.db.transaction;
+    try {
+      for (const secret of MISSING) expect(() => issueLink(t.db, u.userId, secret, NOW)).toThrow('NEXTAUTH_SECRET is not set');
+    } finally {
+      t.db.prepare = prepare as typeof t.db.prepare;
+      t.db.transaction = transaction as typeof t.db.transaction;
+    }
+    expect(statements).toBe(0);
+    expect(transactions).toBe(0);
+  });
+
+  it('new user: no calendar_feeds or item row, every table byte-identical', () => {
+    const u = addUser(t.db, 'anna');
+    addEntry(t.db, u, '2026-12-14', '08:00', '16:00');
+    const before = tableDigests(t.db);
+    for (const secret of MISSING) expect(() => issueLink(t.db, u.userId, secret, NOW)).toThrow();
+    expect(tableDigests(t.db)).toEqual(before);
+    expect(t.db.prepare('SELECT COUNT(*) AS n FROM calendar_feeds').get()).toEqual({ n: 0 });
+    expect(t.db.prepare('SELECT COUNT(*) AS n FROM calendar_feed_items').get()).toEqual({ n: 0 });
+    expect(t.db.inTransaction).toBe(false);
+  });
+
+  it('enabled feed: the live link, ciphertext and uid_ns are untouched and the old key still works', () => {
+    const u = addUser(t.db, 'anna');
+    const key = issueLink(t.db, u.userId, SECRET_A, NOW);
+    const before = tableDigests(t.db);
+    for (const secret of MISSING) expect(() => issueLink(t.db, u.userId, secret, '2026-12-12T10:00:00.000Z')).toThrow();
+    expect(tableDigests(t.db)).toEqual(before);
+    expect(findFeedByKey(t.db, key)?.userId).toBe(u.userId);
+    expect(revealLink(t.db, u.userId, SECRET_A)).toBe(key);
+  });
+
+  it('revoked feed: stays disabled with no hash and no ciphertext', () => {
+    const u = addUser(t.db, 'anna');
+    const key = issueLink(t.db, u.userId, SECRET_A, NOW);
+    revokeLink(t.db, u.userId, NOW);
+    const before = tableDigests(t.db);
+    for (const secret of MISSING) expect(() => issueLink(t.db, u.userId, secret, NOW)).toThrow();
+    expect(tableDigests(t.db)).toEqual(before);
+    const row = t.db.prepare('SELECT enabled, link_hash, link_enc FROM calendar_feeds WHERE user_id = ?').get(u.userId);
+    expect(row).toEqual({ enabled: 0, link_hash: null, link_enc: null });
+    expect(findFeedByKey(t.db, key)).toBeNull();
+  });
+
+  it('the transaction alone rolls back a half-done issue (failure after the row insert)', () => {
+    const u = addUser(t.db, 'anna');
+    const before = tableDigests(t.db);
+    // With a valid secret, make the final UPDATE fail: the INSERT of the new row must not survive.
+    t.db.exec(
+      "CREATE TEMP TRIGGER fail_issue BEFORE UPDATE OF link_hash ON calendar_feeds BEGIN SELECT RAISE(ABORT, 'injected'); END"
+    );
+    expect(() => issueLink(t.db, u.userId, SECRET_A, NOW)).toThrow('injected');
+    t.db.exec('DROP TRIGGER fail_issue');
+    expect(tableDigests(t.db)).toEqual(before);
+    expect(getFeedForUser(t.db, u.userId)).toBeNull();
+    expect(t.db.inTransaction).toBe(false);
+  });
+});
+
+describe('malformed keys', () => {
   it('malformed keys never reach the database', () => {
     for (const k of ['', 'abc', 'x'.repeat(44), "' OR 1=1 --".padEnd(43, 'a'), null, 42, undefined]) {
       expect(findFeedByKey(t.db, k)).toBeNull();
