@@ -4,7 +4,9 @@ services:
     container_name: tidsrapport
     restart: unless-stopped
     ports:
-      - "3000:3000"
+      # Loopback only. Calendar Connect requires HTTPS for anything reachable from other
+      # machines: put a TLS reverse proxy in front instead of publishing this port (see README).
+      - "127.0.0.1:3000:3000"
     volumes:
       - tidsrapport_data:/app/data
     environment:
