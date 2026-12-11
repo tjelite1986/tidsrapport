@@ -242,7 +242,9 @@ describe('SEQUENCE is monotonic under random edits', () => {
         last.set(uid, e);
       }
     }
-  });
+    // 200 fetches take ~1 s alone but 2.7-5.5 s while the concurrency tests' worker processes
+    // run in parallel; the default 5 s timeout failed it once in 8 feed-suite runs.
+  }, 30_000);
 });
 
 describe('pruning', () => {
