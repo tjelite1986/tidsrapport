@@ -239,25 +239,45 @@ function isActive(feed: FeedRow | null): boolean {
   return !!feed && feed.enabled && !!feed.linkHash;
 }
 
-export function handleSettingsRequest(req: SettingsRequest, deps: SettingsDeps): FeedResponse {
-  const method = req.method.toUpperCase();
-  if (!ALLOWED.has(method)) {
+/**
+ * Every check that needs no body: method, session, CSRF, and (for writes) a JSON content type.
+ * The route runs this BEFORE it reads a single body byte; handleSettingsRequest repeats it so
+ * the rules hold for any caller. Returns null when the request may proceed.
+ */
+export function settingsPreflight(
+  method: string,
+  headers: { get(name: string): string | null },
+  userId: number | null
+): FeedResponse | null {
+  const m = method.toUpperCase();
+  if (!ALLOWED.has(m)) {
     const r = error(405, 'method_not_allowed');
     r.headers.Allow = 'GET, POST, PUT, DELETE';
     return r;
   }
-  if (req.userId === null) return error(401, 'session_expired');
-  const csrf = csrfFailure(method, req.headers);
+  if (userId === null) return error(401, 'session_expired');
+  const csrf = csrfFailure(m, headers);
   if (csrf) return error(403, 'forbidden', { reason: csrf });
+  if (m !== 'GET' && !isJsonContentType(headers.get('content-type'))) return error(415, 'unsupported_media_type');
+  return null;
+}
+
+export function payloadTooLarge(): FeedResponse {
+  return error(413, 'payload_too_large');
+}
+
+export function handleSettingsRequest(req: SettingsRequest, deps: SettingsDeps): FeedResponse {
+  const method = req.method.toUpperCase();
+  const refused = settingsPreflight(method, req.headers, req.userId);
+  if (refused) return refused;
 
   const { db, secret, nowIso } = deps;
-  const userId = req.userId;
+  const userId = req.userId as number;
   const secure = transportIsSecure(req.headers, deps.publicUrl);
   const current = () => readState(db, userId, secret, secure);
 
   if (method === 'GET') return json(200, { state: current() });
 
-  if (!isJsonContentType(req.headers.get('content-type'))) return error(415, 'unsupported_media_type');
   if (req.body === BODY_INVALID || !req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
     return error(400, 'invalid_request', { field: 'body' });
   }
