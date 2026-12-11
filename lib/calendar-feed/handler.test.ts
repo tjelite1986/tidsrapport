@@ -347,8 +347,18 @@ describe('sensitive data and logging', () => {
         '2026-12-01T00:00:00Z'
       );
       const body = fetchFeed(t.db, key, { nowMs: NOW, limiters: createFeedLimiters() }).body!;
+      // UIDs carry a random 12-hex namespace, which can contain e.g. "245" by chance
+      // (seen once: day-3eb24557d796-...). Pin every UID line to its fixed shape,
+      // then drop those lines before the substring checks so they cannot flake.
+      const uidLines = body.split('\r\n').filter((l) => l.startsWith('UID:'));
+      expect(uidLines.length).toBeGreaterThan(0);
+      for (const l of uidLines) expect(l).toMatch(/^UID:[a-z]+-[0-9a-f]{12}(-[0-9A-Za-z]+)*@tidrapport\.mecloud\.win$/);
+      const checked = body
+        .split('\r\n')
+        .filter((l) => !l.startsWith('UID:'))
+        .join('\r\n');
       for (const s of ['Feber', 'Barnet', 'sick', 'vab', 'VAB', 'Sjuk', '245', '187', '199', '31234', '24567', 'anna', 'Payroll', '1234-5678', 'example.test']) {
-        expect(body).not.toContain(s);
+        expect(checked).not.toContain(s);
       }
       expect(body.includes('Privat anteckning')).toBe(includeNotes);
       expect(body).not.toContain('20261215');
