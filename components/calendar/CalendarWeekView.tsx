@@ -1,7 +1,8 @@
 'use client';
 
 import { useMemo } from 'react';
-import { getWeekNumber, getWeekType } from '@/lib/calculations/time-utils';
+import { getWeekNumber } from '@/lib/calculations/time-utils';
+import { scheduledShiftFor } from '@/lib/schedule/rotation';
 import { getHolidays } from '@/lib/calculations/holidays';
 
 interface CalendarEntry {
@@ -102,17 +103,8 @@ export default function CalendarWeekView({
   const totalHours = entries.reduce((sum, e) => sum + e.hours, 0);
   const totalPay = entries.reduce((sum, e) => sum + (e.pay?.grossPay ?? 0), 0);
 
-  function getScheduledEntry(date: string, dayIndex: number): ScheduleEntry | null {
-    if (!scheduleA || !referenceDate || date < referenceDate) return null;
-    const allSchedules: Record<string, ScheduleEntry[]> = {
-      A: scheduleA,
-      B: scheduleB ?? [],
-      C: scheduleC ?? [],
-      D: scheduleD ?? [],
-    };
-    const wt = getWeekType(date, referenceDate, weekCount ?? 2);
-    const sch = allSchedules[wt] ?? [];
-    return sch.find((s) => s.dayOfWeek === dayIndex && s.startTime) ?? null;
+  function getScheduledEntry(date: string): ScheduleEntry | null {
+    return scheduledShiftFor(date, { A: scheduleA, B: scheduleB, C: scheduleC, D: scheduleD, referenceDate, weekCount });
   }
 
   return (
@@ -138,7 +130,7 @@ export default function CalendarWeekView({
           const isSaturday = i === 5 && !isHoliday;
           const hasSick = dayEntries.some((e) => e.entryType === 'sick');
           const hasVab = dayEntries.some((e) => e.entryType === 'vab');
-          const schedEntry = getScheduledEntry(d, i);
+          const schedEntry = getScheduledEntry(d);
           const vacDay = vacationDays.find((v) => v.date === d);
           const dayEvents = events.filter((ev) => ev.date === d);
 

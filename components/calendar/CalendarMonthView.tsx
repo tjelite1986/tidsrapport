@@ -1,7 +1,8 @@
 'use client';
 
 import { useMemo } from 'react';
-import { getWeekNumber, getWeekType } from '@/lib/calculations/time-utils';
+import { getWeekNumber } from '@/lib/calculations/time-utils';
+import { scheduledShiftFor } from '@/lib/schedule/rotation';
 import { getHolidays } from '@/lib/calculations/holidays';
 
 interface CalendarEntry {
@@ -102,17 +103,8 @@ export default function CalendarMonthView({
     weeks.push(currentWeek);
   }
 
-  function getScheduledEntry(dateStr: string, dayIndex: number): ScheduleEntry | null {
-    if (!scheduleA || !referenceDate || dateStr < referenceDate) return null;
-    const allSchedules: Record<string, ScheduleEntry[]> = {
-      A: scheduleA,
-      B: scheduleB ?? [],
-      C: scheduleC ?? [],
-      D: scheduleD ?? [],
-    };
-    const wt = getWeekType(dateStr, referenceDate, weekCount ?? 2);
-    const sch = allSchedules[wt] ?? [];
-    return sch.find((s) => s.dayOfWeek === dayIndex && s.startTime) ?? null;
+  function getScheduledEntry(dateStr: string): ScheduleEntry | null {
+    return scheduledShiftFor(dateStr, { A: scheduleA, B: scheduleB, C: scheduleC, D: scheduleD, referenceDate, weekCount });
   }
 
   const totalHours = entries.reduce((sum, e) => sum + e.hours, 0);
@@ -156,7 +148,7 @@ export default function CalendarMonthView({
                 const isSunday = di === 6 || isHoliday;
                 const isSaturday = di === 5 && !isHoliday;
                 const dayNum = parseInt(dateStr.slice(8));
-                const schedEntry = getScheduledEntry(dateStr, di);
+                const schedEntry = getScheduledEntry(dateStr);
                 const hasScheduleOnly = dayTotal === 0 && schedEntry !== null;
                 const hasSick = dayEntries.some((e) => e.entryType === 'sick');
                 const hasVab = dayEntries.some((e) => e.entryType === 'vab');
