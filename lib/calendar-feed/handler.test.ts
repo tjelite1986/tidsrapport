@@ -419,7 +419,8 @@ describe('link block: CALENDAR_LINK_USER_IDS (order 16b)', () => {
     const itemsBefore = t.db.prepare('SELECT * FROM calendar_feed_items ORDER BY rowid').all();
     for (const headers of [{}, { 'If-None-Match': etag }, { 'If-None-Match': '*' }]) {
       for (const method of ['GET', 'HEAD']) {
-        const r = fetchFeed(t.db, ka, { nowMs: NOW + 60_000, limiters, method, headers, linkAccess: parseLinkAccess('999') });
+        // Next day, so a wrongly written fetch stamp would differ from the one already stored.
+        const r = fetchFeed(t.db, ka, { nowMs: NOW + 86_400_000, limiters, method, headers, linkAccess: parseLinkAccess('999') });
         expect(r.status).toBe(404);
         expect(r.headers.ETag).toBeUndefined();
         expect(r.body).toBe(NOT_FOUND_BODY);
@@ -430,6 +431,6 @@ describe('link block: CALENDAR_LINK_USER_IDS (order 16b)', () => {
     expect(t.db.prepare('SELECT * FROM calendar_feed_items ORDER BY rowid').all()).toEqual(itemsBefore);
 
     // Back on the list, the same key works again (the link itself was never revoked).
-    expect(fetchFeed(t.db, ka, { nowMs: NOW + 120_000, limiters, linkAccess: parseLinkAccess(`${a.userId}`) }).status).toBe(200);
+    expect(fetchFeed(t.db, ka, { nowMs: NOW + 2 * 86_400_000, limiters, linkAccess: parseLinkAccess(`${a.userId}`) }).status).toBe(200);
   });
 });
