@@ -8,6 +8,7 @@ import TimePicker from '@/components/TimePicker';
 
 import PageHeader from '@/components/ui/PageHeader';
 import Collapsible from '@/components/ui/Collapsible';
+import CalendarConnect from '@/components/settings/CalendarConnect';
 const contractOptions = [
   { value: '16ar', label: '16 år (101,48 kr/h)' },
   { value: '17ar', label: '17 år (103,95 kr/h)' },
@@ -1165,6 +1166,10 @@ export default function InstallningarPage() {
             weekCount={weekCount}
           />
         )}
+      </Collapsible>
+
+      <Collapsible title="Kalenderprenumeration" description="Visa dina arbetspass i Google, Apple eller Outlook" className="mb-4">
+        <CalendarConnect />
       </Collapsible>
 
       {/* Danger zone */}
