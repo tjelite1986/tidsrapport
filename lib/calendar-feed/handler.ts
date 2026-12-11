@@ -71,30 +71,41 @@ export function handleFeedRequest(req: FeedRequest, deps: FeedDeps): FeedRespons
   const wait = deps.limiters.invalid.blockedFor(client, deps.nowMs);
   if (wait > 0) return plain(429, 'Too many requests\n', { 'Retry-After': String(wait) });
 
-  const feed = findFeedByKey(deps.db, req.key);
-  if (!feed) {
+  // Key check, generation and item-state writes share one IMMEDIATE transaction, the same write
+  // lock that revoke and regenerate take: a fetch either sees the key before a key change
+  // commits or not at all, never a 200 built from a key that was already revoked.
+  type Outcome = { kind: 'unknown' } | { kind: 'limited'; feedId: number } | { kind: 'ok'; body: string };
+  let outcome: Outcome;
+  let feedId: number | null = null;
+  try {
+    outcome = deps.db.transaction((): Outcome => {
+      const feed = findFeedByKey(deps.db, req.key);
+      if (!feed) return { kind: 'unknown' };
+      feedId = feed.id;
+      if (!deps.limiters.perFeed.hit(String(feed.id), deps.nowMs)) return { kind: 'limited', feedId: feed.id };
+      const today = stockholmToday(deps.nowMs);
+      const events = buildFeedEvents(collectFeedInput(deps.db, feed, today));
+      const stamped = applyItemStates(deps.db, feed.id, events, formatUtcStamp(deps.nowMs), today);
+      const ics = buildIcs({ name: feed.calendarName, events: stamped });
+      markFetched(deps.db, feed.id, today);
+      return { kind: 'ok', body: ics };
+    }).immediate();
+  } catch (err) {
+    const kind = err instanceof Error ? err.name : typeof err;
+    (deps.logError ?? console.error)(`calendar feed ${feedId ?? '?'}: generation failed (${kind})`);
+    return plain(500, 'Internal error\n');
+  }
+
+  if (outcome.kind === 'unknown') {
     deps.limiters.invalid.hit(client, deps.nowMs);
     return notFound();
   }
-
-  if (!deps.limiters.perFeed.hit(String(feed.id), deps.nowMs)) {
+  if (outcome.kind === 'limited') {
     return plain(429, 'Too many requests\n', {
-      'Retry-After': String(deps.limiters.perFeed.blockedFor(String(feed.id), deps.nowMs)),
+      'Retry-After': String(deps.limiters.perFeed.blockedFor(String(outcome.feedId), deps.nowMs)),
     });
   }
-
-  let body: string;
-  try {
-    const today = stockholmToday(deps.nowMs);
-    const events = buildFeedEvents(collectFeedInput(deps.db, feed, today));
-    const stamped = applyItemStates(deps.db, feed.id, events, formatUtcStamp(deps.nowMs), today);
-    body = buildIcs({ name: feed.calendarName, events: stamped });
-    markFetched(deps.db, feed.id, today);
-  } catch (err) {
-    const kind = err instanceof Error ? err.name : typeof err;
-    (deps.logError ?? console.error)(`calendar feed ${feed.id}: generation failed (${kind})`);
-    return plain(500, 'Internal error\n');
-  }
+  const body = outcome.body;
 
   const etag = icsEtag(body);
   if (etagMatches(req.headers.get('if-none-match'), etag)) {
