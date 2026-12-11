@@ -1,0 +1,371 @@
+import Database from 'better-sqlite3';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_PREFERENCES } from './events';
+import { NO_STORE_HEADERS } from './handler';
+import {
+  BODY_INVALID,
+  csrfFailure,
+  handleSettingsRequest,
+  NO_ROW_REVISION,
+  type SettingsRequest,
+  type SettingsState,
+} from './settings-api';
+import { findFeedByKey, getFeedForUser, issueLink } from './store';
+import { addUser, createTestDb, type TestDb } from './test-db';
+
+// Phase D order: authenticated settings API with strict user isolation, CSRF protection and
+// no-store; error handling, concurrent changes and an expired session.
+
+const SECRET = 'test-secret-settings-0000000000000000000000';
+const HOST = 'tidrapport.example.test';
+const SAME_ORIGIN = { host: HOST, origin: `https://${HOST}`, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' };
+
+let t: TestDb;
+let logs: string[];
+beforeEach(() => {
+  t = createTestDb();
+  logs = [];
+});
+afterEach(() => t.cleanup());
+
+function headers(h: Record<string, string>) {
+  const lower = Object.fromEntries(Object.entries(h).map(([k, v]) => [k.toLowerCase(), v]));
+  return { get: (name: string) => lower[name.toLowerCase()] ?? null };
+}
+
+function call(userId: number | null, method: string, body?: unknown, h: Record<string, string> = SAME_ORIGIN, secret: string | null = SECRET) {
+  const req: SettingsRequest = { method, headers: headers(h), userId, body };
+  const r = handleSettingsRequest(req, { db: t.db, secret, nowIso: '2026-12-11T09:00:00.000Z', logError: (m) => logs.push(m) });
+  return { status: r.status, headers: r.headers, json: r.body ? JSON.parse(r.body) : null };
+}
+
+function stateOf(userId: number): SettingsState {
+  const r = call(userId, 'GET');
+  expect(r.status).toBe(200);
+  return r.json.state;
+}
+
+function keyOf(s: SettingsState): string {
+  const m = /^\/api\/externalcalendars\/([A-Za-z0-9_-]{43})\/ics$/.exec(s.linkPath ?? '');
+  expect(m).not.toBeNull();
+  return m![1];
+}
+
+function enable(userId: number): SettingsState {
+  const r = call(userId, 'POST', { action: 'enable', revision: stateOf(userId).revision });
+  expect(r.status).toBe(200);
+  return r.json.state;
+}
+
+const prefsBody = (revision: string, over: Record<string, unknown> = {}) => ({
+  revision,
+  calendarName: 'Mitt jobb',
+  preferences: { ...DEFAULT_PREFERENCES, shiftTitle: 'Kassa', ...over },
+});
+
+describe('session and method', () => {
+  it('answers 401 session_expired without a session, for every method, and touches nothing', () => {
+    for (const m of ['GET', 'POST', 'PUT', 'DELETE']) {
+      const r = call(null, m, { action: 'enable', revision: NO_ROW_REVISION });
+      expect(r.status).toBe(401);
+      expect(r.json).toEqual({ error: 'session_expired' });
+    }
+    expect(t.db.prepare('SELECT COUNT(*) AS n FROM calendar_feeds').get()).toEqual({ n: 0 });
+  });
+
+  it('refuses other methods with 405 and an Allow header', () => {
+    const u = addUser(t.db, 'anna');
+    const r = call(u.userId, 'PATCH', {});
+    expect(r.status).toBe(405);
+    expect(r.headers.Allow).toBe('GET, POST, PUT, DELETE');
+  });
+
+  it('sends the no-store headers on every response, success and error', () => {
+    const u = addUser(t.db, 'anna');
+    const responses = [
+      call(u.userId, 'GET'),
+      call(null, 'GET'),
+      call(u.userId, 'PATCH'),
+      call(u.userId, 'POST', { action: 'enable', revision: 'stale' }),
+      call(u.userId, 'POST', { action: 'nope', revision: NO_ROW_REVISION }),
+      call(u.userId, 'POST', {}, { ...SAME_ORIGIN, 'sec-fetch-site': 'cross-site' }),
+    ];
+    for (const r of responses) {
+      for (const [k, v] of Object.entries(NO_STORE_HEADERS)) expect(r.headers[k]).toBe(v);
+      expect(r.headers['Content-Type']).toBe('application/json; charset=utf-8');
+    }
+  });
+});
+
+describe('CSRF', () => {
+  it('rejects cross-site and same-site fetches for every method', () => {
+    const u = addUser(t.db, 'anna');
+    for (const site of ['cross-site', 'same-site']) {
+      for (const m of ['GET', 'POST', 'PUT', 'DELETE']) {
+        const r = call(u.userId, m, { action: 'enable', revision: NO_ROW_REVISION }, { ...SAME_ORIGIN, 'sec-fetch-site': site });
+        expect(r.status).toBe(403);
+      }
+    }
+    expect(getFeedForUser(t.db, u.userId)).toBeNull();
+  });
+
+  it('allows a typed-in GET (Sec-Fetch-Site none) but never a write', () => {
+    expect(csrfFailure('GET', headers({ 'sec-fetch-site': 'none' }))).toBeNull();
+    expect(csrfFailure('POST', headers({ 'sec-fetch-site': 'none' }))).toBe('cross_site');
+  });
+
+  it('falls back to Origin vs Host when the browser sends no Sec-Fetch-Site', () => {
+    const base = { host: HOST, 'content-type': 'application/json' };
+    expect(csrfFailure('POST', headers({ ...base, origin: `https://${HOST}` }))).toBeNull();
+    expect(csrfFailure('POST', headers({ ...base, origin: 'https://evil.example' }))).toBe('cross_origin');
+    expect(csrfFailure('POST', headers({ ...base, origin: `https://${HOST}.evil.example` }))).toBe('cross_origin');
+    expect(csrfFailure('POST', headers({ ...base, origin: 'null' }))).toBe('bad_origin');
+    expect(csrfFailure('DELETE', headers(base))).toBe('missing_origin');
+    expect(csrfFailure('GET', headers(base))).toBeNull();
+  });
+
+  it('requires a JSON content type on writes (a cross-site form cannot send one)', () => {
+    const u = addUser(t.db, 'anna');
+    for (const ct of ['text/plain', 'application/x-www-form-urlencoded', 'multipart/form-data']) {
+      const r = call(u.userId, 'POST', { action: 'enable', revision: NO_ROW_REVISION }, { ...SAME_ORIGIN, 'content-type': ct });
+      expect(r.status).toBe(415);
+    }
+    expect(getFeedForUser(t.db, u.userId)).toBeNull();
+  });
+});
+
+describe('link lifecycle', () => {
+  it('starts off with default preferences and no row', () => {
+    const u = addUser(t.db, 'anna');
+    const s = stateOf(u.userId);
+    expect(s).toMatchObject({ enabled: false, linkStatus: 'off', linkPath: null, lastFetchedOn: null, revision: NO_ROW_REVISION });
+    expect(s.preferences).toEqual(DEFAULT_PREFERENCES);
+  });
+
+  it('enables, shows a link that resolves to the same user, regenerates and revokes', () => {
+    const u = addUser(t.db, 'anna');
+    const on = enable(u.userId);
+    expect(on.linkStatus).toBe('active');
+    const k1 = keyOf(on);
+    expect(findFeedByKey(t.db, k1)?.userId).toBe(u.userId);
+
+    const re = call(u.userId, 'POST', { action: 'regenerate', revision: on.revision });
+    expect(re.status).toBe(200);
+    const k2 = keyOf(re.json.state);
+    expect(k2).not.toBe(k1);
+    expect(findFeedByKey(t.db, k1)).toBeNull();
+    expect(findFeedByKey(t.db, k2)?.userId).toBe(u.userId);
+
+    const off = call(u.userId, 'DELETE', { revision: re.json.state.revision });
+    expect(off.status).toBe(200);
+    expect(off.json.state).toMatchObject({ enabled: false, linkStatus: 'off', linkPath: null });
+    expect(findFeedByKey(t.db, k2)).toBeNull();
+  });
+
+  it('keeps uid_ns across regenerate and revoke', () => {
+    const u = addUser(t.db, 'anna');
+    const on = enable(u.userId);
+    const ns = getFeedForUser(t.db, u.userId)!.uidNamespace;
+    const re = call(u.userId, 'POST', { action: 'regenerate', revision: on.revision });
+    call(u.userId, 'DELETE', { revision: re.json.state.revision });
+    enable(u.userId);
+    expect(getFeedForUser(t.db, u.userId)!.uidNamespace).toBe(ns);
+  });
+
+  it('refuses regenerate and revoke when there is no active link', () => {
+    const u = addUser(t.db, 'anna');
+    expect(call(u.userId, 'POST', { action: 'regenerate', revision: NO_ROW_REVISION }).status).toBe(409);
+    expect(call(u.userId, 'DELETE', { revision: NO_ROW_REVISION }).status).toBe(409);
+    expect(getFeedForUser(t.db, u.userId)).toBeNull();
+  });
+
+  it('answers 500 server_misconfigured without NEXTAUTH_SECRET and writes nothing', () => {
+    const u = addUser(t.db, 'anna');
+    const r = call(u.userId, 'POST', { action: 'enable', revision: NO_ROW_REVISION }, SAME_ORIGIN, null);
+    expect(r.status).toBe(500);
+    expect(r.json.error).toBe('server_misconfigured');
+    expect(getFeedForUser(t.db, u.userId)).toBeNull();
+  });
+});
+
+describe('secret rotation', () => {
+  it('reports an active but unreadable link, which still works, and regenerate replaces it', () => {
+    const u = addUser(t.db, 'anna');
+    const oldKey = issueLink(t.db, u.userId, 'the-old-secret-000000000000000000000000000', '2026-12-01T00:00:00Z');
+    const s = stateOf(u.userId);
+    expect(s).toMatchObject({ enabled: true, linkStatus: 'unreadable', linkPath: null });
+    expect(findFeedByKey(t.db, oldKey)?.userId).toBe(u.userId);
+
+    const re = call(u.userId, 'POST', { action: 'regenerate', revision: s.revision });
+    expect(re.status).toBe(200);
+    expect(re.json.state.linkStatus).toBe('active');
+    expect(findFeedByKey(t.db, oldKey)).toBeNull();
+    expect(findFeedByKey(t.db, keyOf(re.json.state))?.userId).toBe(u.userId);
+  });
+});
+
+describe('user isolation', () => {
+  it('never shows or changes another user\'s feed', () => {
+    const a = addUser(t.db, 'anna');
+    const b = addUser(t.db, 'bo');
+    const sa = enable(a.userId);
+    const ka = keyOf(sa);
+
+    // B sees only its own (empty) state.
+    const sb = stateOf(b.userId);
+    expect(sb).toMatchObject({ enabled: false, linkPath: null, revision: NO_ROW_REVISION });
+    expect(JSON.stringify(sb)).not.toContain(ka);
+
+    // B replaying A's revision acts on B's own row (and conflicts), never on A's.
+    expect(call(b.userId, 'POST', { action: 'regenerate', revision: sa.revision }).status).toBe(409);
+    expect(call(b.userId, 'DELETE', { revision: sa.revision }).status).toBe(409);
+    expect(call(b.userId, 'PUT', prefsBody(sa.revision)).status).toBe(409);
+    // Extra fields that look like a target are ignored.
+    const sneaky = call(b.userId, 'POST', { action: 'enable', revision: NO_ROW_REVISION, userId: a.userId, feedId: 1 });
+    expect(sneaky.status).toBe(200);
+    expect(findFeedByKey(t.db, keyOf(sneaky.json.state))?.userId).toBe(b.userId);
+
+    expect(findFeedByKey(t.db, ka)?.userId).toBe(a.userId);
+    expect(stateOf(a.userId).revision).toBe(sa.revision);
+  });
+});
+
+describe('preferences', () => {
+  it('saves D1-D4 preferences before and after enabling, trimming names', () => {
+    const u = addUser(t.db, 'anna');
+    const r = call(u.userId, 'PUT', prefsBody(NO_ROW_REVISION, { pastDays: 7, futureDays: 365, includeVacation: true, shiftTitle: '  Kassa  ' }));
+    expect(r.status).toBe(200);
+    expect(r.json.state).toMatchObject({ enabled: false, calendarName: 'Mitt jobb' });
+    expect(r.json.state.preferences).toMatchObject({ pastDays: 7, futureDays: 365, includeVacation: true, shiftTitle: 'Kassa' });
+    const on = enable(u.userId);
+    expect(on.preferences.futureDays).toBe(365);
+  });
+
+  it('stores an empty name as null', () => {
+    const u = addUser(t.db, 'anna');
+    const r = call(u.userId, 'PUT', { ...prefsBody(NO_ROW_REVISION, { shiftTitle: '   ' }), calendarName: '' });
+    expect(r.json.state.calendarName).toBeNull();
+    expect(r.json.state.preferences.shiftTitle).toBeNull();
+  });
+
+  it.each([
+    ['pastDays', { pastDays: 14 }],
+    ['pastDays', { pastDays: '30' }],
+    ['futureDays', { futureDays: 366 }],
+    ['futureDays', { futureDays: 7 }],
+    ['includeVacation', { includeVacation: 'true' }],
+    ['includeNotes', { includeNotes: 1 }],
+    ['shiftTitle', { shiftTitle: 'x'.repeat(61) }],
+    ['shiftTitle', { shiftTitle: 'a\r\nBEGIN:VEVENT' }],
+    ['shiftTitle', { shiftTitle: 42 }],
+  ])('rejects an invalid %s with 400 and writes nothing', (field, over) => {
+    const u = addUser(t.db, 'anna');
+    const r = call(u.userId, 'PUT', prefsBody(NO_ROW_REVISION, over));
+    expect(r.status).toBe(400);
+    expect(r.json).toEqual({ error: 'invalid_request', field });
+    expect(getFeedForUser(t.db, u.userId)).toBeNull();
+  });
+
+  it('rejects a missing or malformed body', () => {
+    const u = addUser(t.db, 'anna');
+    expect(call(u.userId, 'PUT', BODY_INVALID).json).toEqual({ error: 'invalid_request', field: 'body' });
+    expect(call(u.userId, 'PUT', undefined).json).toEqual({ error: 'invalid_request', field: 'body' });
+    expect(call(u.userId, 'PUT', [1]).json).toEqual({ error: 'invalid_request', field: 'body' });
+    expect(call(u.userId, 'PUT', { calendarName: 'x' }).json).toEqual({ error: 'invalid_request', field: 'revision' });
+    expect(call(u.userId, 'PUT', { revision: NO_ROW_REVISION }).json).toEqual({ error: 'invalid_request', field: 'preferences' });
+    expect(call(u.userId, 'POST', { revision: NO_ROW_REVISION, action: 'reveal' }).json).toEqual({ error: 'invalid_request', field: 'action' });
+  });
+
+  it('a name longer than 60 characters is refused for the calendar name too', () => {
+    const u = addUser(t.db, 'anna');
+    const r = call(u.userId, 'PUT', { ...prefsBody(NO_ROW_REVISION), calendarName: 'y'.repeat(61) });
+    expect(r.json).toEqual({ error: 'invalid_request', field: 'calendarName' });
+  });
+});
+
+describe('concurrent changes', () => {
+  it('two tabs: the second regenerate on the same revision conflicts and gets the current state', () => {
+    const u = addUser(t.db, 'anna');
+    const on = enable(u.userId);
+    const tab1 = call(u.userId, 'POST', { action: 'regenerate', revision: on.revision });
+    const tab2 = call(u.userId, 'POST', { action: 'regenerate', revision: on.revision });
+    expect(tab1.status).toBe(200);
+    expect(tab2.status).toBe(409);
+    expect(tab2.json.error).toBe('conflict');
+    // The conflict hands back what is live now: tab 1's link, not a third one.
+    expect(tab2.json.state.linkPath).toBe(tab1.json.state.linkPath);
+    expect(findFeedByKey(t.db, keyOf(tab1.json.state))?.userId).toBe(u.userId);
+  });
+
+  it('a revoke confirmed against an old link does not revoke the new one', () => {
+    const u = addUser(t.db, 'anna');
+    const on = enable(u.userId);
+    const re = call(u.userId, 'POST', { action: 'regenerate', revision: on.revision });
+    const staleRevoke = call(u.userId, 'DELETE', { revision: on.revision });
+    expect(staleRevoke.status).toBe(409);
+    expect(findFeedByKey(t.db, keyOf(re.json.state))?.userId).toBe(u.userId);
+  });
+
+  it('double enable (two tabs, both off) issues one link', () => {
+    const u = addUser(t.db, 'anna');
+    const first = call(u.userId, 'POST', { action: 'enable', revision: NO_ROW_REVISION });
+    const second = call(u.userId, 'POST', { action: 'enable', revision: NO_ROW_REVISION });
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(409);
+    expect(second.json.state.linkPath).toBe(first.json.state.linkPath);
+  });
+
+  it('a stale preference save does not overwrite a newer one', () => {
+    const u = addUser(t.db, 'anna');
+    const s = enable(u.userId);
+    const tab1 = call(u.userId, 'PUT', prefsBody(s.revision, { includeNotes: true }));
+    const tab2 = call(u.userId, 'PUT', prefsBody(s.revision, { includeNotes: false, pastDays: 90 }));
+    expect(tab1.status).toBe(200);
+    expect(tab2.status).toBe(409);
+    expect(stateOf(u.userId).preferences).toMatchObject({ includeNotes: true, pastDays: 30 });
+  });
+
+  it('a feed fetch (last_fetched_on) between read and save is not a conflict', () => {
+    const u = addUser(t.db, 'anna');
+    const s = enable(u.userId);
+    t.db.prepare('UPDATE calendar_feeds SET last_fetched_on = ? WHERE user_id = ?').run('2026-12-11', u.userId);
+    expect(call(u.userId, 'PUT', prefsBody(s.revision)).status).toBe(200);
+    expect(stateOf(u.userId).lastFetchedOn).toBe('2026-12-11');
+  });
+
+  it('a write fails cleanly with 500 when the database is locked by another connection', () => {
+    const u = addUser(t.db, 'anna');
+    const s = enable(u.userId);
+    const other = new Database(t.file);
+    other.pragma('busy_timeout = 0');
+    t.db.pragma('busy_timeout = 0');
+    other.prepare('BEGIN IMMEDIATE').run();
+    try {
+      const r = call(u.userId, 'POST', { action: 'regenerate', revision: s.revision });
+      expect(r.status).toBe(500);
+      expect(r.json).toEqual({ error: 'internal_error' });
+      expect(logs).toEqual(['calendar-feed settings: POST failed (SqliteError)']);
+    } finally {
+      other.prepare('ROLLBACK').run();
+      other.close();
+    }
+    expect(stateOf(u.userId).revision).toBe(s.revision);
+  });
+});
+
+describe('the key stays out of logs', () => {
+  it('no console call and no logError call ever receives the key', () => {
+    const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((m) => vi.spyOn(console, m).mockImplementation(() => {}));
+    try {
+      const u = addUser(t.db, 'anna');
+      const on = enable(u.userId);
+      const key = keyOf(on);
+      call(u.userId, 'POST', { action: 'regenerate', revision: 'stale' });
+      call(u.userId, 'PUT', prefsBody(on.revision, { pastDays: 1 }));
+      const seen = [...logs, ...spies.flatMap((s) => s.mock.calls.map((c) => JSON.stringify(c)))].join('\n');
+      expect(seen).not.toContain(key);
+    } finally {
+      for (const s of spies) s.mockRestore();
+    }
+  });
+});
