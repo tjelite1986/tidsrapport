@@ -42,7 +42,8 @@ export function collectFeedInput(db: Db, feed: FeedRow, today: string): FeedInpu
       `SELECT te.id, te.date, te.start_time AS startTime, te.end_time AS endTime, te.hours,
               te.break_minutes AS breakMinutes, te.break_periods AS breakPeriods,
               te.entry_type AS entryType, te.description,
-              ${hasSync ? 'EXISTS (SELECT 1 FROM schedule_sync_items s WHERE s.user_id = te.user_id AND s.entry_id = te.id)' : '0'} AS synced
+              ${hasSync ? 'EXISTS (SELECT 1 FROM schedule_sync_items s WHERE s.user_id = te.user_id AND s.entry_id = te.id)' : '0'} AS synced,
+              ${hasSync ? '(SELECT s.description FROM schedule_sync_items s WHERE s.user_id = te.user_id AND s.entry_id = te.id ORDER BY s.uid LIMIT 1)' : 'NULL'} AS department
          FROM time_entries te
         WHERE te.user_id = ? AND te.date >= ? AND te.date <= ?
         ORDER BY te.id`

@@ -40,7 +40,10 @@ export interface FeedEntry {
   breakPeriods: string | null; // JSON [{start,end}]
   entryType: string; // 'work' | 'sick' | 'vab'; only 'work' is exported, all types block projection
   description: string | null;
-  synced: boolean; // has a schedule_sync_items link (iPool import); its description holds departments
+  synced: boolean; // has a schedule_sync_items link (iPool import)
+  // Departments as the import recorded them (schedule_sync_items.description). The entry's own
+  // description is user-editable, so it is only ever exported as a note.
+  department?: string | null;
 }
 
 export interface FeedCalendarEvent {
@@ -208,10 +211,12 @@ export function buildFeedEvents(input: FeedInput): FeedEvent[] {
     const eventUid = primaryByDate.get(e.date) === e.id
       ? makeUid('day', ns, compactDate(e.date))
       : makeUid('te', ns, e.id);
-    const department = e.synced && prefs.showDepartment ? cleanText(e.description, SUMMARY_MAX) : '';
+    const department = e.synced && prefs.showDepartment ? cleanText(e.department ?? '', SUMMARY_MAX) : '';
     const lines: string[] = [];
     if (prefs.includeBreaks) lines.push(...breakLines(e));
-    if (prefs.includeNotes && !e.synced && e.description) lines.push(e.description);
+    // On an imported shift the description starts as the department text; only a user edit makes it a note.
+    const note = e.description && !(e.synced && e.description === (e.department ?? null)) ? e.description : null;
+    if (prefs.includeNotes && note) lines.push(note);
 
     if (hasTimes(e)) {
       events.push({

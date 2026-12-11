@@ -14,7 +14,7 @@ function sampleEvents(): IcsEvent[] {
       today: '2026-12-11',
       preferences: { ...DEFAULT_PREFERENCES, includeVacation: true, includeBreaks: true, includeNotes: true, showDepartment: true },
       entries: [
-        { id: 1, date: '2026-12-14', startTime: '08:00', endTime: '17:00', hours: 8, breakMinutes: 60, breakPeriods: null, entryType: 'work', description: 'Kundservice, Kassa', synced: true },
+        { id: 1, date: '2026-12-14', startTime: '08:00', endTime: '17:00', hours: 8, breakMinutes: 60, breakPeriods: null, entryType: 'work', description: 'Kundservice, Kassa', synced: true, department: 'Kundservice, Kassa' },
         { id: 2, date: '2026-12-15', startTime: '22:00', endTime: '06:00', hours: 7.5, breakMinutes: 30, breakPeriods: null, entryType: 'work', description: 'Öppna; stäng, kolla larm\\kod\nRad två 😀', synced: false },
         { id: 3, date: '2026-12-16', startTime: null, endTime: null, hours: 4, breakMinutes: 0, breakPeriods: null, entryType: 'work', description: null, synced: false },
       ],

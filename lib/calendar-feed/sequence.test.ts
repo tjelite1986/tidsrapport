@@ -296,3 +296,26 @@ describe('a fetch never writes outside the feed tables (req 8)', () => {
     expect(() => t.db.prepare("UPDATE time_entries SET hours = 1").run()).toThrow(/feed wrote time_entries/);
   });
 });
+
+describe('department comes from the import record, not the editable entry text (phase E r1)', () => {
+  it('a private note on an imported shift stays out of the title', () => {
+    const e = addEntry(t.db, u, '2026-12-14', '08:00', '16:00', { description: 'Privat: tandläkare 16' });
+    t.db.prepare("INSERT INTO schedule_sync_items (user_id, uid, date, start_time, end_time, description, entry_id) VALUES (?, 'ipool-1', '2026-12-14', '08:00', '16:00', 'Kassa', ?)").run(u.userId, e);
+    prefs({ showDepartment: true });
+    let got = fetchEvents().get(day('2026-12-14'))!;
+    expect(got.summary).toBe('Arbetspass – Kassa');
+    expect(got.description).toBeNull();
+    prefs({ showDepartment: true, includeNotes: true });
+    got = fetchEvents().get(day('2026-12-14'))!;
+    expect(got.description).toBe('Privat: tandläkare 16');
+  });
+
+  it('an unedited imported shift does not repeat its department as a note', () => {
+    const e = addEntry(t.db, u, '2026-12-14', '08:00', '16:00', { description: 'Kassa' });
+    t.db.prepare("INSERT INTO schedule_sync_items (user_id, uid, date, start_time, end_time, description, entry_id) VALUES (?, 'ipool-1', '2026-12-14', '08:00', '16:00', 'Kassa', ?)").run(u.userId, e);
+    prefs({ showDepartment: true, includeNotes: true });
+    const got = fetchEvents().get(day('2026-12-14'))!;
+    expect(got.summary).toBe('Arbetspass – Kassa');
+    expect(got.description).toBeNull();
+  });
+});

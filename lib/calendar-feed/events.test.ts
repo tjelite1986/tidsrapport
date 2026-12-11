@@ -188,7 +188,7 @@ describe('rotation projection', () => {
 
 describe('opt-in content and sensitive data', () => {
   it('department only for synced entries and only with showDepartment', () => {
-    const synced = entry({ synced: true, description: 'Kundservice, Kassa' });
+    const synced = entry({ synced: true, description: 'Kundservice, Kassa', department: 'Kundservice, Kassa' });
     expect(build({ entries: [synced] })[0].summary).toBe('Arbetspass');
     expect(build({ entries: [synced], prefs: { showDepartment: true } })[0].summary).toBe('Arbetspass – Kundservice, Kassa');
     const manual = entry({ description: 'Privat anteckning' });
@@ -199,8 +199,19 @@ describe('opt-in content and sensitive data', () => {
     const manual = entry({ description: 'Ta med nycklar' });
     expect(build({ entries: [manual], prefs: { includeBreaks: true, showDepartment: true, includeVacation: true, includeCalendarEvents: true } })[0].description).toBe('Rast 30 min');
     expect(build({ entries: [manual], prefs: { includeNotes: true } })[0].description).toBe('Ta med nycklar');
-    const synced = entry({ synced: true, description: 'Kassa' });
+    const synced = entry({ synced: true, description: 'Kassa', department: 'Kassa' });
     expect(build({ entries: [synced], prefs: { includeNotes: true } })[0].description).toBeNull();
+  });
+
+  it('a note written on an imported shift never reaches the title, and is a note only with includeNotes', () => {
+    const edited = entry({ synced: true, description: 'Privat: tandläkare 16', department: 'Kassa' });
+    const shown = build({ entries: [edited], prefs: { showDepartment: true } })[0];
+    expect(shown.summary).toBe('Arbetspass – Kassa');
+    expect(shown.description).toBeNull();
+    expect(build({ entries: [edited], prefs: { showDepartment: true, includeNotes: true } })[0].description).toBe('Privat: tandläkare 16');
+    // No import record text: no department at all, whatever the entry says.
+    const orphan = entry({ synced: true, description: 'Privat', department: null });
+    expect(build({ entries: [orphan], prefs: { showDepartment: true } })[0].summary).toBe('Arbetspass');
   });
 
   it('breaks from break_periods first, then break_minutes; bad JSON falls back', () => {
