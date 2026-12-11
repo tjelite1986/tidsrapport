@@ -28,7 +28,7 @@ type ApiResult =
 const MESSAGES: Record<Exclude<ApiResult, { ok: true }>['kind'], string> = {
   session: 'Din session har gått ut. Logga in igen för att ändra kalenderprenumerationen.',
   conflict:
-    'Kalenderprenumerationen ändrades nyss i en annan flik eller på en annan enhet. Vi har hämtat det senaste läget – kontrollera och försök igen.',
+    'Kalenderprenumerationen ändrades nyss i en annan flik eller på en annan enhet. Vi har hämtat det senaste läget och tagit bort dina osparade ändringar – gör om dem och spara igen.',
   invalid: 'Något av värdena kunde inte sparas. Kontrollera fälten och försök igen.',
   misconfigured: 'Kalenderlänkar kan inte skapas just nu på grund av ett serverfel. Kontakta administratören.',
   network: 'Kunde inte nå servern. Kontrollera anslutningen och försök igen.',
@@ -257,6 +257,7 @@ export default function CalendarConnect() {
   const [revealed, setRevealed] = useState(false);
   const [confirm, setConfirm] = useState<Confirm>(null);
   const [origin, setOrigin] = useState('');
+  const [insecure, setInsecure] = useState(false);
   const linkRef = useRef<HTMLInputElement>(null);
 
   const apply = useCallback((s: SettingsState, resetDraft: boolean) => {
@@ -278,13 +279,16 @@ export default function CalendarConnect() {
   }, [apply]);
 
   useEffect(() => {
-    setOrigin(window.location.origin);
+    // The link is a bearer secret: only build it where the page itself is HTTPS (or loopback).
+    setOrigin(window.isSecureContext ? window.location.origin : '');
+    setInsecure(!window.isSecureContext);
     load();
   }, [load]);
 
   const fail = (r: Exclude<ApiResult, { ok: true }>) => {
-    // A conflict hands back the live state; take it, but keep unsaved preference edits.
-    if (r.state) apply(r.state, false);
+    // A conflict hands back the live state. Drop the stale draft too: saving it again would
+    // silently undo whatever the other tab changed.
+    if (r.state) apply(r.state, true);
     setNotice({ tone: 'error', text: MESSAGES[r.kind] });
   };
 
@@ -446,6 +450,11 @@ export default function CalendarConnect() {
               <p id="calendar-feed-link-hint" className="mt-1 text-xs text-gray-500">
                 Dela inte länken – den som har den kan se ditt schema.
               </p>
+              {insecure && (
+                <p role="alert" className="mt-2 rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                  Sidan är inte öppnad över en säker anslutning (HTTPS), så länken visas inte här. Öppna appen via HTTPS för att kopiera den.
+                </p>
+              )}
               <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
                 <button
                   type="button"
