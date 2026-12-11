@@ -119,6 +119,9 @@ describe('CSRF', () => {
     expect(csrfFailure('POST', headers({ ...base, origin: `https://${HOST}` }))).toBeNull();
     expect(csrfFailure('POST', headers({ ...base, origin: 'https://evil.example' }))).toBe('cross_origin');
     expect(csrfFailure('POST', headers({ ...base, origin: `https://${HOST}.evil.example` }))).toBe('cross_origin');
+    // The port is part of the origin: another service on the same host name is a different origin.
+    expect(csrfFailure('POST', headers({ host: 'tid.example:3000', origin: 'https://tid.example:4000' }))).toBe('cross_origin');
+    expect(csrfFailure('POST', headers({ host: 'tid.example:3000', origin: 'https://tid.example' }))).toBe('cross_origin');
     expect(csrfFailure('POST', headers({ ...base, origin: 'null' }))).toBe('bad_origin');
     expect(csrfFailure('DELETE', headers(base))).toBe('missing_origin');
     expect(csrfFailure('GET', headers(base))).toBeNull();
@@ -273,6 +276,7 @@ describe('preferences', () => {
     expect(call(u.userId, 'PUT', [1]).json).toEqual({ error: 'invalid_request', field: 'body' });
     expect(call(u.userId, 'PUT', { calendarName: 'x' }).json).toEqual({ error: 'invalid_request', field: 'revision' });
     expect(call(u.userId, 'PUT', { revision: NO_ROW_REVISION }).json).toEqual({ error: 'invalid_request', field: 'preferences' });
+    expect(call(u.userId, 'PUT', { revision: NO_ROW_REVISION, preferences: [] }).json).toEqual({ error: 'invalid_request', field: 'preferences' });
     expect(call(u.userId, 'POST', { revision: NO_ROW_REVISION, action: 'reveal' }).json).toEqual({ error: 'invalid_request', field: 'action' });
   });
 
@@ -323,6 +327,27 @@ describe('concurrent changes', () => {
     expect(tab1.status).toBe(200);
     expect(tab2.status).toBe(409);
     expect(stateOf(u.userId).preferences).toMatchObject({ includeNotes: true, pastDays: 30 });
+  });
+
+  it('a stale save that differs only in preferences (same name) still conflicts', () => {
+    const u = addUser(t.db, 'anna');
+    enable(u.userId);
+    const named = call(u.userId, 'PUT', prefsBody(stateOf(u.userId).revision));
+    expect(named.status).toBe(200);
+    const base = named.json.state.revision;
+    expect(call(u.userId, 'PUT', prefsBody(base, { includeNotes: true })).status).toBe(200);
+    const stale = call(u.userId, 'PUT', prefsBody(base, { pastDays: 90 }));
+    expect(stale.status).toBe(409);
+    expect(stateOf(u.userId).preferences).toMatchObject({ includeNotes: true, pastDays: 30 });
+  });
+
+  it('enable on the current revision while a link is active is refused and keeps the link', () => {
+    const u = addUser(t.db, 'anna');
+    const on = enable(u.userId);
+    const again = call(u.userId, 'POST', { action: 'enable', revision: on.revision });
+    expect(again.status).toBe(409);
+    expect(again.json.state.linkPath).toBe(on.linkPath);
+    expect(findFeedByKey(t.db, keyOf(on))?.userId).toBe(u.userId);
   });
 
   it('a feed fetch (last_fetched_on) between read and save is not a conflict', () => {
