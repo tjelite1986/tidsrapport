@@ -120,6 +120,7 @@ describe('CSRF', () => {
     expect(csrfFailure('POST', headers({ ...base, origin: 'https://evil.example' }))).toBe('cross_origin');
     expect(csrfFailure('POST', headers({ ...base, origin: `https://${HOST}.evil.example` }))).toBe('cross_origin');
     // The port is part of the origin: another service on the same host name is a different origin.
+    expect(csrfFailure('POST', headers({ host: 'tid.example:3000', origin: 'http://tid.example:3000' }))).toBeNull();
     expect(csrfFailure('POST', headers({ host: 'tid.example:3000', origin: 'https://tid.example:4000' }))).toBe('cross_origin');
     expect(csrfFailure('POST', headers({ host: 'tid.example:3000', origin: 'https://tid.example' }))).toBe('cross_origin');
     expect(csrfFailure('POST', headers({ ...base, origin: 'null' }))).toBe('bad_origin');
