@@ -1,6 +1,6 @@
 import { createHash } from 'crypto';
 import { compactDate } from './stockholm-time';
-import { cleanText, type FeedEvent, type ItemState } from './events';
+import { cleanText, isValidEnd, type FeedEvent, type ItemState } from './events';
 
 // RFC 5545 serializer for the subscription feed (Calendar Connect 2.2, phase B). Pure.
 // Timed events are written in UTC ('Z'), so no VTIMEZONE is needed; all-day events use VALUE=DATE.
@@ -83,7 +83,8 @@ export function buildIcs(calendar: IcsCalendar): string {
       `SEQUENCE:${e.state.sequence}`,
       timeProp('DTSTART', e.start),
     );
-    if (e.end) lines.push(timeProp('DTEND', e.end));
+    // Never write an interval that ends at or before it starts, whatever the event source.
+    if (isValidEnd(e.start, e.end)) lines.push(timeProp('DTEND', e.end));
     lines.push(`SUMMARY:${escapeText(e.summary)}`);
     if (e.description) lines.push(`DESCRIPTION:${escapeText(e.description)}`);
     lines.push('TRANSP:OPAQUE', 'STATUS:CONFIRMED', 'END:VEVENT');

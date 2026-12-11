@@ -134,13 +134,24 @@ function makeUid(kind: string, ns: string, ...parts: (string | number)[]): strin
   return [kind, ns, ...parts].join('-') + '@' + UID_DOMAIN;
 }
 
-function timedSpan(date: string, start: string, end: string): { start: FeedTime; end: FeedTime } {
+function timedSpan(date: string, start: string, end: string): { start: FeedTime; end: FeedTime | null } {
   // Same overnight rule as calculateWorkHours: end <= start ends on the next date.
   const endDate = end <= start ? addDays(date, 1) : date;
+  const startMs = stockholmToUtcMs(date, start);
+  const endMs = stockholmToUtcMs(endDate, end);
   return {
-    start: { kind: 'utc', value: formatUtcStamp(stockholmToUtcMs(date, start)) },
-    end: { kind: 'utc', value: formatUtcStamp(stockholmToUtcMs(endDate, end)) },
+    start: { kind: 'utc', value: formatUtcStamp(startMs) },
+    // A start inside the spring-forward gap lands past the gap and can pass a wall-clock end
+    // (02:30-03:00 on the switch day). Such a span has no positive length: emit no DTEND,
+    // which RFC 5545 reads as an instant, rather than a DTEND before DTSTART.
+    end: endMs > startMs ? { kind: 'utc', value: formatUtcStamp(endMs) } : null,
   };
+}
+
+/** True when `end` may be written as DTEND for `start`: same value type and strictly later. */
+export function isValidEnd(start: FeedTime, end: FeedTime | null): end is FeedTime {
+  // Both value types are fixed-width strings ('YYYY-MM-DD', 'YYYYMMDDTHHMMSSZ'), so they order as text.
+  return !!end && end.kind === start.kind && end.value > start.value;
 }
 
 function allDay(date: string, days = 1): { start: FeedTime; end: FeedTime } {

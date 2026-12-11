@@ -98,6 +98,27 @@ describe('work entries', () => {
     expect(after.start.value).toBe('20260330T060000Z');
   });
 
+  it('DST gap: a start inside the spring-forward gap never yields DTEND at or before DTSTART', () => {
+    // 2026-03-29 02:00-03:00 does not exist in Stockholm. 02:30 lands past the gap (01:30Z),
+    // while the wall-clock end 03:00 is 01:00Z: that span has no positive length.
+    const [gap] = build({ today: '2026-03-25', entries: [entry({ date: '2026-03-29', startTime: '02:30', endTime: '03:00' })] });
+    expect(gap.start).toEqual({ kind: 'utc', value: '20260329T013000Z' });
+    expect(gap.end).toBeNull();
+    // A span that still ends after the gap start keeps its end.
+    const [kept] = build({ today: '2026-03-25', entries: [entry({ date: '2026-03-29', startTime: '02:30', endTime: '04:00' })] });
+    expect(kept.end).toEqual({ kind: 'utc', value: '20260329T020000Z' });
+    // Sweep every half hour pair on both switch days: no event may end at or before it starts.
+    const times = Array.from({ length: 48 }, (_, i) => `${String(Math.floor(i / 2)).padStart(2, '0')}:${i % 2 ? '30' : '00'}`);
+    for (const date of ['2026-03-29', '2026-10-25']) {
+      for (const startTime of times) {
+        for (const endTime of times) {
+          const [e] = build({ today: date, entries: [entry({ date, startTime, endTime })] });
+          if (e.end) expect(e.end.value > e.start.value, `${date} ${startTime}-${endTime}`).toBe(true);
+        }
+      }
+    }
+  });
+
   it('hours-only entry becomes an all-day event with the hours in the title', () => {
     const [e] = build({ entries: [entry({ startTime: null, endTime: null, hours: 7.5 })] });
     expect(e.start).toEqual({ kind: 'date', value: TODAY });

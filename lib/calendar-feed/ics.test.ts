@@ -135,6 +135,24 @@ describe('buildIcs', () => {
   });
 });
 
+describe('buildIcs interval guard', () => {
+  const base: FeedEvent = { uid: 'guard@test', start: { kind: 'utc', value: '20260329T013000Z' }, end: null, summary: 'x', description: null };
+  const dtend = (end: FeedEvent['end'], start: FeedEvent['start'] = base.start) =>
+    buildIcs({ name: null, events: withState([{ ...base, start, end }]) }).split('\r\n').filter((l) => l.startsWith('DTEND'));
+
+  it('never writes DTEND at or before DTSTART, or of another value type', () => {
+    expect(dtend({ kind: 'utc', value: '20260329T010000Z' })).toEqual([]); // before
+    expect(dtend({ kind: 'utc', value: '20260329T013000Z' })).toEqual([]); // equal
+    expect(dtend({ kind: 'date', value: '2026-03-30' })).toEqual([]); // mixed types
+    expect(dtend({ kind: 'date', value: '2026-03-29' }, { kind: 'date', value: '2026-03-29' })).toEqual([]);
+  });
+
+  it('keeps a valid DTEND', () => {
+    expect(dtend({ kind: 'utc', value: '20260329T020000Z' })).toEqual(['DTEND:20260329T020000Z']);
+    expect(dtend({ kind: 'date', value: '2026-03-30' }, { kind: 'date', value: '2026-03-29' })).toEqual(['DTEND;VALUE=DATE:20260330']);
+  });
+});
+
 describe('req 4: stable output and ETag', () => {
   it('the same content gives a byte-identical body and ETag on every generation', () => {
     const a = buildIcs({ name: null, events: sampleEvents() });
