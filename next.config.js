@@ -14,6 +14,12 @@ const nextConfig = {
         { key: 'Cache-Control', value: 'no-store, must-revalidate' },
       ],
     },
+    {
+      // The settings page can show the calendar subscription key (Calendar Connect 2.2):
+      // never send its URL as a Referer to anything it links to.
+      source: '/installningar',
+      headers: [{ key: 'Referrer-Policy', value: 'no-referrer' }],
+    },
   ],
 };
 

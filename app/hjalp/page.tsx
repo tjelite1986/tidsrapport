@@ -16,6 +16,7 @@ const sections = [
   { id: 'rapporter',         label: 'Rapporter' },
   { id: 'statistik',         label: 'Statistik' },
   { id: 'pwa',               label: 'Installera som app' },
+  { id: 'kalenderprenumeration', label: 'Kalenderprenumeration' },
 ];
 
 function Section({ id, title, children }: { id: string; title: string; children: React.ReactNode }) {
@@ -513,6 +514,25 @@ export default function HjalpPage() {
         <Note>
           Appen kräver alltid internetanslutning för att logga in och hämta data — den fungerar
           inte offline. API-anrop går alltid direkt till servern.
+        </Note>
+      </Section>
+
+      <Section id="kalenderprenumeration" title="15. Kalenderprenumeration">
+        <p>
+          Under Inställningar → Kalenderprenumeration kan du skapa en personlig länk som visar dina
+          arbetspass i Google Kalender, Apple Kalender eller Outlook. Kalenderappen hämtar länken
+          själv, så du behöver inte göra något när schemat ändras.
+        </p>
+        <ul className="list-disc list-inside pl-2 space-y-1 mt-2">
+          <li>Länken är hemlig: den som har den kan se ditt schema. Den är dold tills du trycker på "Visa länk".</li>
+          <li>Du väljer själv vad som tas med: schemalagda pass, avdelning, semester, egna händelser, raster och anteckningar.</li>
+          <li>Sjukdom och VAB exporteras aldrig, och inga lönebelopp finns i kalendern.</li>
+          <li>"Skapa ny länk" gör den gamla länken ogiltig direkt. "Stäng av prenumeration" tar bort länken helt.</li>
+        </ul>
+        <Note>
+          Det är kalenderappen som bestämmer hur ofta den hämtar. Google kan ta upp till ett dygn;
+          en ändring syns direkt i Tidsrapport men i kalendern först vid nästa hämtning. Google
+          Kalender kan bara lägga till länken på webben, inte i Android-appen.
         </Note>
       </Section>
 

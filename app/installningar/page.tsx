@@ -2,11 +2,13 @@
 
 import { useEffect, useState } from 'react';
 import { getWeekType } from '@/lib/calculations/time-utils';
+import { scheduledShiftFor } from '@/lib/schedule/rotation';
 import DatePicker from '@/components/DatePicker';
 import TimePicker from '@/components/TimePicker';
 
 import PageHeader from '@/components/ui/PageHeader';
 import Collapsible from '@/components/ui/Collapsible';
+import CalendarConnect from '@/components/settings/CalendarConnect';
 const contractOptions = [
   { value: '16ar', label: '16 år (101,48 kr/h)' },
   { value: '17ar', label: '17 år (103,95 kr/h)' },
@@ -79,10 +81,8 @@ function ScheduleMonthPreview({
     const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
     const beforeStart = dateStr < referenceDate;
     const wt = getWeekType(dateStr, referenceDate, weekCount);
-    const jsDay = new Date(dateStr + 'T12:00:00').getDay();
-    const dow = jsDay === 0 ? 6 : jsDay - 1;
-    const entry = !beforeStart && schedules[wt].find((s) => s.dayOfWeek === dow) || null;
-    days.push({ date: dateStr, weekType: wt, entry: entry && entry.startTime ? entry : null, beforeStart });
+    const entry = scheduledShiftFor(dateStr, { ...schedules, referenceDate, weekCount });
+    days.push({ date: dateStr, weekType: wt, entry, beforeStart });
   }
 
   const visibleWeeks = weekCount === 4 ? (['A', 'B', 'C', 'D'] as const) : (['A', 'B'] as const);
@@ -1166,6 +1166,10 @@ export default function InstallningarPage() {
             weekCount={weekCount}
           />
         )}
+      </Collapsible>
+
+      <Collapsible title="Kalenderprenumeration" description="Visa dina arbetspass i Google, Apple eller Outlook" className="mb-4">
+        <CalendarConnect />
       </Collapsible>
 
       {/* Danger zone */}

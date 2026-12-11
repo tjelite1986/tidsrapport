@@ -4,12 +4,16 @@ services:
     container_name: tidsrapport
     restart: unless-stopped
     ports:
-      - "3000:3000"
+      # Loopback only. Calendar Connect requires HTTPS for anything reachable from other
+      # machines: put a TLS reverse proxy in front instead of publishing this port (see README).
+      - "127.0.0.1:3000:3000"
     volumes:
       - tidsrapport_data:/app/data
     environment:
       - NEXTAUTH_SECRET=${NEXTAUTH_SECRET}
       - NEXTAUTH_URL=${NEXTAUTH_URL:-http://localhost:3000}
+      # Calendar subscription links: unset/empty = nobody, ids = only those, * = everyone (see README)
+      - CALENDAR_LINK_USER_IDS=${CALENDAR_LINK_USER_IDS:-}
       # Valfritt – krävs bara för AI-bildanalys av schema
       # - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
 

@@ -72,6 +72,8 @@ docker compose up -d
 
 Appen är nu tillgänglig på [http://localhost:3000](http://localhost:3000) (eller den URL du angav i `NEXTAUTH_URL`).
 
+Porten är bara bunden till `127.0.0.1` och nås alltså bara från samma dator. Ska appen nås från andra enheter krävs HTTPS via en reverse proxy, se [Calendar Connect: HTTPS and network requirements](#calendar-connect-https-and-network-requirements) nedan.
+
 ### 3. Skapa första admin-användaren
 
 Vid första uppstarten skapas databasen automatiskt. Kör sedan seed-skriptet för att skapa en admin-användare:
@@ -88,6 +90,60 @@ Seed skapar:
 
 ---
 
+## Calendar Connect: HTTPS and network requirements
+
+Calendar Connect publishes a personal subscription link whose secret key is the only credential
+for the feed. These requirements are **mandatory** for any installation reachable from another
+machine:
+
+1. **Serve the app over HTTPS only.** Set `NEXTAUTH_URL` to the public `https://` URL and
+   terminate TLS in a reverse proxy (for example the Traefik setup below) that sets
+   `X-Forwarded-Proto: https`. The app only reveals the subscription link when `NEXTAUTH_URL` is
+   `https://` and the request arrived over HTTPS, or when both the URL and the request are
+   loopback-only (`http://localhost` / `127.0.0.1`) for local testing. Otherwise the link card
+   stays disabled.
+2. **Never publish port 3000 in production.** With a reverse proxy, do not add a `ports:`
+   mapping at all (`docker-compose.traefik.yml` has none); the proxy reaches the container on
+   the Docker network.
+3. **Bind any local port to `127.0.0.1`.** The quick start above maps `127.0.0.1:3000:3000`.
+   Do not change it to `3000:3000` or `0.0.0.0:3000:3000`.
+
+Known residual risks, accepted on these conditions:
+
+- A reverse proxy on the LAN that talks plain HTTP to the app and rewrites `Host` to `localhost`
+  makes the app treat the request as local and reveal the link. Requirement 1 (HTTPS end to end
+  from the client, proxy sets `X-Forwarded-Proto: https`) and requirement 2 rule this setup out.
+- On plain HTTP, an active on-path attacker can forge `X-Forwarded-Proto`. Such an attacker
+  already sees the password and session cookie, so HTTPS (requirement 1) is the fix.
+
+Verify after install: `curl -sI http://<host>:3000` from another machine must fail to connect,
+and the Calendar Connect settings page must show the link only when opened via `https://`.
+
+## Calendar Connect: who may create links
+
+`CALENDAR_LINK_USER_IDS` decides which accounts may create or regenerate a subscription link.
+The check is fail-closed and runs on the server, in the settings API and in the feed itself:
+
+| Value | Effect |
+|-------|--------|
+| unset, empty or only whitespace | nobody may create a link (the default) |
+| `12` or `12, 15,40` | only those user ids; whitespace around each id is ignored |
+| `*` | every user: the switch for opening the feature to all accounts |
+| anything else (`12,abc`, `12,,15`, `0`, `-3`, `12,*`, ...) | invalid: nobody, and the server logs one warning |
+
+One malformed id invalidates the whole value rather than being skipped, so a typo can never
+grant access to a different set of accounts than intended.
+
+- A user who is not allowed sees the create button disabled with the text
+  "Kalenderprenumeration är ännu inte tillgänglig för ditt konto." An attempt through the API
+  answers 403 before anything is written.
+- Removing an id cuts off that user's existing link at once: the feed answers the same 404 as an
+  unknown key, also for conditional requests (`If-None-Match` never gets a 304). The link is not
+  deleted; adding the id back makes it work again.
+- A user can always revoke their own link, whether or not they are on the list.
+- To open the feature for everyone later, set `CALENDAR_LINK_USER_IDS=*` and recreate the
+  container (`docker compose up -d`). No account has to be registered by hand.
+
 ## Miljövariabler
 
 Se `.env.example` för alla tillgängliga variabler.
@@ -99,6 +155,7 @@ Se `.env.example` för alla tillgängliga variabler.
 | `ANTHROPIC_API_KEY` | Nej | API-nyckel för Anthropic Claude — AI-schemaigenkänning och avläsning av lönespecar |
 | `OPENROUTER_API_KEY` | Nej | Alternativ nyckel för lönespec-avläsningen via OpenRouter; används före `ANTHROPIC_API_KEY` när båda är satta |
 | `OPENROUTER_MODEL` | Nej | Modell för lönespec-avläsningen, standard `anthropic/claude-opus-5` |
+| `CALENDAR_LINK_USER_IDS` | Nej | Who may create calendar subscription links; unset = nobody. See [Calendar Connect: who may create links](#calendar-connect-who-may-create-links) |
 
 ---
 

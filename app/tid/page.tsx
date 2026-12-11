@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { getWeekType } from '@/lib/calculations/time-utils';
+import { dayOfWeekMon0, scheduledShiftFor, shiftOnDay } from '@/lib/schedule/rotation';
 import DatePicker from '@/components/DatePicker';
 import TimePicker, { TimePickerHandle } from '@/components/TimePicker';
 import TimeEntryDetailsDialog from '@/components/dialogs/TimeEntryDetailsDialog';
@@ -297,13 +297,11 @@ export default function TidPage() {
     if (!date) return;
     let fill: { startTime: string; endTime: string; breakMinutes: number } | null = null;
     if (scheduleA.length > 0 && !(referenceDate && date < referenceDate)) {
-      const d = new Date(date + 'T12:00:00');
-      const jsDay = d.getDay();
-      const dayOfWeek = jsDay === 0 ? 6 : jsDay - 1;
-      const allSchedules = { A: scheduleA, B: scheduleB, C: scheduleC, D: scheduleD };
-      const wt = referenceDate ? getWeekType(date, referenceDate, weekCount) : 'A';
-      const schedEntry = allSchedules[wt].find((s) => s.dayOfWeek === dayOfWeek);
-      if (schedEntry && schedEntry.startTime) fill = schedEntry;
+      // Without a reference date the form still fills from week A (the calendar shows nothing then).
+      const schedEntry = referenceDate
+        ? scheduledShiftFor(date, { A: scheduleA, B: scheduleB, C: scheduleC, D: scheduleD, referenceDate, weekCount })
+        : shiftOnDay(scheduleA, dayOfWeekMon0(date));
+      if (schedEntry) fill = schedEntry;
     }
     if (!fill && defaultTimes) {
       fill = { startTime: defaultTimes.start, endTime: defaultTimes.end, breakMinutes: 0 };
@@ -356,13 +354,8 @@ export default function TidPage() {
 
   // Slå upp schema för ett givet datum (returnerar null om inget schema eller före referensdatum)
   function getScheduleForDate(dateStr: string): { startTime: string; endTime: string; breakMinutes: number } | null {
-    if (scheduleA.length === 0 || !referenceDate || dateStr < referenceDate) return null;
-    const d = new Date(dateStr + 'T12:00:00');
-    const jsDay = d.getDay();
-    const dayOfWeek = jsDay === 0 ? 6 : jsDay - 1;
-    const allSchedules = { A: scheduleA, B: scheduleB, C: scheduleC, D: scheduleD };
-    const wt = getWeekType(dateStr, referenceDate, weekCount);
-    const entry = allSchedules[wt].find((s) => s.dayOfWeek === dayOfWeek && s.startTime);
+    if (scheduleA.length === 0) return null;
+    const entry = scheduledShiftFor(dateStr, { A: scheduleA, B: scheduleB, C: scheduleC, D: scheduleD, referenceDate, weekCount });
     return entry ? { startTime: entry.startTime, endTime: entry.endTime, breakMinutes: entry.breakMinutes } : null;
   }
 

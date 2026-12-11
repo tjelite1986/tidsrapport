@@ -8,6 +8,13 @@ export type AppUpdate = { id: string; date: string; title: string; body: string 
 
 export const APP_UPDATES: AppUpdate[] = [
   {
+    id: '2026-12-11-calendar-subscription',
+    date: '2026-12-11',
+    title: 'Dina pass i kalenderappen',
+    body:
+      'Under Inställningar → Kalenderprenumeration kan du nu skapa en personlig länk som visar dina arbetspass i Google Kalender, Apple Kalender eller Outlook. Du väljer själv vad som tas med, och sjukdom och VAB exporteras aldrig. Länken är hemlig och kan när som helst bytas ut eller stängas av.',
+  },
+  {
     id: '2026-10-28-livelier-start-page',
     date: '2026-10-28',
     title: 'Ny startsida',

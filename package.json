@@ -25,6 +25,7 @@
     "db:migrate-v12": "npx tsx scripts/migrate-v12.ts data/tidsrapport.db",
     "db:migrate-v13": "npx tsx scripts/migrate-v13.ts data/tidsrapport.db",
     "db:migrate-v17": "npx tsx scripts/migrate-v17.ts data/tidsrapport.db",
+    "db:migrate-v31": "npx tsx scripts/migrate-v31.ts data/tidsrapport.db",
     "parse-tax-tables": "npx tsx scripts/parse-tax-tables.ts"
   },
   "keywords": [],
