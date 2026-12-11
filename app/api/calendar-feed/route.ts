@@ -3,6 +3,7 @@ import { authOptions } from '@/lib/auth';
 import { readLimitedBody } from '@/lib/calendar-feed/body';
 import { linkAccessFromEnv } from '@/lib/calendar-feed/access';
 import { BODY_INVALID, handleSettingsRequest, payloadTooLarge, settingsPreflight } from '@/lib/calendar-feed/settings-api';
+import { FEED_ORIGIN } from '@/lib/calendar-feed/origin';
 import { feedDb } from '@/lib/calendar-feed/server';
 import type { FeedResponse } from '@/lib/calendar-feed/handler';
 
@@ -53,6 +54,7 @@ async function handle(req: Request): Promise<Response> {
         db: feedDb,
         secret: process.env.NEXTAUTH_SECRET,
         publicUrl: process.env.NEXTAUTH_URL,
+        feedOrigin: FEED_ORIGIN,
         linkAccess: linkAccessFromEnv(),
         nowIso: new Date().toISOString(),
         logError: (m) => console.error(m),

@@ -51,6 +51,9 @@ export function headersOf(h: Record<string, string>) {
   return { get: (name: string) => lower[name.toLowerCase()] ?? null };
 }
 
+/** The feed host the test helpers configure and send by default. */
+export const TEST_FEED_HOST = 'cal.example.test';
+
 export interface FetchOpts {
   method?: string;
   headers?: Record<string, string>;
@@ -59,12 +62,21 @@ export interface FetchOpts {
   /** Defaults to every user, so tests about other rules need no allow-list. */
   linkAccess?: LinkAccess;
   logError?: (m: string) => void;
+  /** Configured feed host; defaults to TEST_FEED_HOST, which is also the default Host header. */
+  feedHost?: string | null;
 }
 
 export function fetchFeed(db: Database.Database, key: string, opts: FetchOpts): FeedResponse {
   return handleFeedRequest(
-    { method: opts.method ?? 'GET', key, headers: headersOf(opts.headers ?? {}) },
-    { db, nowMs: opts.nowMs, limiters: opts.limiters ?? createFeedLimiters(), linkAccess: opts.linkAccess ?? LINK_ACCESS_ALL, logError: opts.logError }
+    { method: opts.method ?? 'GET', key, headers: headersOf({ Host: TEST_FEED_HOST, ...(opts.headers ?? {}) }) },
+    {
+      db,
+      nowMs: opts.nowMs,
+      limiters: opts.limiters ?? createFeedLimiters(),
+      linkAccess: opts.linkAccess ?? LINK_ACCESS_ALL,
+      feedHost: opts.feedHost === undefined ? TEST_FEED_HOST : opts.feedHost,
+      logError: opts.logError,
+    }
   );
 }
 

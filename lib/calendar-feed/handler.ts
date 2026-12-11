@@ -4,6 +4,8 @@ import { collectFeedInput } from './collect';
 import { buildFeedEvents } from './events';
 import { buildIcs, etagMatches, icsEtag } from './ics';
 import { clientAddress, type FeedLimiters } from './limiter';
+import { isWellFormedLinkKey } from './link';
+import { requestHostName } from './origin';
 import { applyItemStates } from './sequence';
 import { formatUtcStamp, stockholmToday } from './stockholm-time';
 import { findFeedByKey, markFetched } from './store';
@@ -13,8 +15,14 @@ import { findFeedByKey, markFetched } from './store';
 //
 // Order of checks, and why:
 //   1. Method: GET and HEAD only; everything else is 405 before any lookup.
+//   1b. Host: the feed is served only on its own host (CALENDAR_FEED_ORIGIN, see origin.ts). A
+//      request whose Host header (lowercased, port stripped) is not that host, or any request
+//      while the feed origin is not configured, gets the unknown-key 404 before any lookup. It
+//      does not count against the client: it says nothing about a guessed key.
 //   2. Client blocked by the invalid-key limiter -> 429 before any lookup, so a blocked client
 //      cannot keep testing keys.
+//   2b. Key shape: anything but exactly 43 characters of [A-Za-z0-9_-] is the unknown-key 404
+//      before any lookup (and counts against the client, like any miss).
 //   3. Lookup by hash. Malformed, unknown, revoked and disabled keys share one 404 response
 //      (same status, headers and body); a miss counts against the client. A valid key of a user
 //      who is not allowed calendar links (CALENDAR_LINK_USER_IDS, see access.ts) is treated as
@@ -54,6 +62,8 @@ export interface FeedDeps {
   limiters: FeedLimiters;
   /** Who may use calendar links; the route passes linkAccessFromEnv(). */
   linkAccess: LinkAccess;
+  /** Host name of CALENDAR_FEED_ORIGIN (the route passes FEED_HOST); null = feed disabled. */
+  feedHost: string | null;
   nowMs: number;
   logError?: (message: string) => void;
 }
@@ -72,9 +82,16 @@ export function handleFeedRequest(req: FeedRequest, deps: FeedDeps): FeedRespons
     return plain(405, 'Method not allowed\n', { Allow: 'GET, HEAD' });
   }
 
+  if (!deps.feedHost || requestHostName(req.headers.get('host')) !== deps.feedHost) return notFound();
+
   const client = clientAddress(req.headers.get('x-forwarded-for'));
   const wait = deps.limiters.invalid.blockedFor(client, deps.nowMs);
   if (wait > 0) return plain(429, 'Too many requests\n', { 'Retry-After': String(wait) });
+
+  if (!isWellFormedLinkKey(req.key)) {
+    deps.limiters.invalid.hit(client, deps.nowMs);
+    return notFound();
+  }
 
   // Key check, generation and item-state writes share one IMMEDIATE transaction, the same write
   // lock that revoke and regenerate take: a fetch either sees the key before a key change

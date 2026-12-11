@@ -237,7 +237,7 @@ const INSTRUCTIONS: { id: string; title: string; steps: string[]; note?: string 
     id: 'apple',
     title: 'Apple Kalender',
     steps: [
-      'iPhone/iPad: tryck på ”Öppna i Apple Kalender” ovan, eller gå till Inställningar → Kalender → Konton → Lägg till konto → Annat → Lägg till prenumererad kalender och klistra in länken.',
+      'iPhone/iPad: gå till Inställningar → Kalender → Konton → Lägg till konto → Annat → Lägg till prenumererad kalender och klistra in länken.',
       'Mac: öppna Kalender och välj Arkiv → Ny kalenderprenumeration, klistra in länken.',
     ],
   },
@@ -260,7 +260,6 @@ export default function CalendarConnect() {
   const [notice, setNotice] = useState<Notice | null>(null);
   const [revealed, setRevealed] = useState(false);
   const [confirm, setConfirm] = useState<Confirm>(null);
-  const [origin, setOrigin] = useState('');
   const [insecure, setInsecure] = useState(false);
   const linkRef = useRef<HTMLInputElement>(null);
 
@@ -270,8 +269,8 @@ export default function CalendarConnect() {
   }, []);
 
   // A new link (or none) is hidden again.
-  const linkPath = state?.linkPath ?? null;
-  useEffect(() => setRevealed(false), [linkPath]);
+  const linkUrl = state?.linkUrl ?? null;
+  useEffect(() => setRevealed(false), [linkUrl]);
 
   const closeConfirm = useCallback(() => setConfirm(null), []);
 
@@ -283,8 +282,7 @@ export default function CalendarConnect() {
   }, [apply]);
 
   useEffect(() => {
-    // The link is a bearer secret: only build it where the page itself is HTTPS (or loopback).
-    setOrigin(window.isSecureContext ? window.location.origin : '');
+    // The link is a bearer secret: only show it where the page itself is HTTPS (or loopback).
     setInsecure(!window.isSecureContext);
     load();
   }, [load]);
@@ -311,7 +309,11 @@ export default function CalendarConnect() {
     }
   }
 
-  const fullUrl = state?.linkPath && origin ? `${origin}${state.linkPath}` : null;
+  // The server sends the absolute feed URL on its own host (CALENDAR_FEED_ORIGIN); it is shown
+  // as given and never combined with this page's origin. Only an https URL is offered: no
+  // webcal:// variant, because Google turns webcal into plain http and would send the key in
+  // cleartext.
+  const fullUrl = !insecure && linkUrl && linkUrl.startsWith('https://') ? linkUrl : null;
   // Short on purpose: a long masked URL gets cut off on a phone and then looks like a real one.
   const maskedUrl = `${MASK}  (dold)`;
 
@@ -327,11 +329,6 @@ export default function CalendarConnect() {
       requestAnimationFrame(() => linkRef.current?.select());
       setNotice({ tone: 'info', text: 'Kunde inte kopiera automatiskt. Länken är markerad – kopiera den manuellt.' });
     }
-  }
-
-  function openInApple() {
-    if (!fullUrl) return;
-    window.location.href = fullUrl.replace(/^https?:/, 'webcal:');
   }
 
   if (!state || !draft) {
@@ -471,7 +468,12 @@ export default function CalendarConnect() {
                   Sidan är inte öppnad över en säker anslutning (HTTPS), så länken visas inte här. Öppna appen via HTTPS för att kopiera den.
                 </p>
               )}
-              <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
+              {state.linkUnconfigured && (
+                <p role="alert" className="mt-2 rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                  Länken kan inte visas just nu eftersom servern saknar inställning för kalenderadressen. Kontakta administratören.
+                </p>
+              )}
+              <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <button
                   type="button"
                   onClick={() => setRevealed((v) => !v)}
@@ -489,14 +491,6 @@ export default function CalendarConnect() {
                   className="btn-3d min-h-[44px] rounded-lg bg-blue-600 px-3 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   Kopiera länk
-                </button>
-                <button
-                  type="button"
-                  onClick={openInApple}
-                  disabled={!fullUrl}
-                  className="min-h-[44px] rounded-lg border border-blue-300 px-3 text-sm font-medium text-blue-700 hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  Öppna i Apple Kalender
                 </button>
               </div>
               {/* 3. Regenerate */}

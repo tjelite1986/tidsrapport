@@ -82,8 +82,8 @@ if (mode === 'regen' || mode === 'mixed') {
   let fetches = 0;
   const fetchOnce = () => {
     const r = handleFeedRequest(
-      { method: 'GET', key, headers: { get: () => null } },
-      { db, limiters: createFeedLimiters(), linkAccess: LINK_ACCESS_ALL, nowMs: Date.now(), logError: () => {} }
+      { method: 'GET', key, headers: { get: (name) => (name === 'host' ? 'cal.example.test' : null) } },
+      { db, limiters: createFeedLimiters(), linkAccess: LINK_ACCESS_ALL, feedHost: 'cal.example.test', nowMs: Date.now(), logError: () => {} }
     );
     fetches++;
     statuses[r.status] = (statuses[r.status] ?? 0) + 1;
