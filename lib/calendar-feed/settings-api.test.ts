@@ -1,5 +1,6 @@
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { LINK_ACCESS_ALL, LINK_ACCESS_NONE, parseLinkAccess, type LinkAccess } from './access';
 import { DEFAULT_PREFERENCES } from './events';
 import { NO_STORE_HEADERS } from './handler';
 import {
@@ -12,7 +13,7 @@ import {
   transportIsSecure,
 } from './settings-api';
 import { findFeedByKey, getFeedForUser, issueLink } from './store';
-import { addUser, createTestDb, type TestDb } from './test-db';
+import { addUser, createTestDb, tableDigests, type TestDb } from './test-db';
 
 // Phase D order: authenticated settings API with strict user isolation, CSRF protection and
 // no-store; error handling, concurrent changes and an expired session.
@@ -34,9 +35,9 @@ function headers(h: Record<string, string>) {
   return { get: (name: string) => lower[name.toLowerCase()] ?? null };
 }
 
-function call(userId: number | null, method: string, body?: unknown, h: Record<string, string> = SAME_ORIGIN, secret: string | null = SECRET, publicUrl: string | null = `https://${HOST}`) {
+function call(userId: number | null, method: string, body?: unknown, h: Record<string, string> = SAME_ORIGIN, secret: string | null = SECRET, publicUrl: string | null = `https://${HOST}`, linkAccess: LinkAccess = LINK_ACCESS_ALL) {
   const req: SettingsRequest = { method, headers: headers(h), userId, body };
-  const r = handleSettingsRequest(req, { db: t.db, secret, nowIso: '2026-12-11T09:00:00.000Z', logError: (m) => logs.push(m), publicUrl });
+  const r = handleSettingsRequest(req, { db: t.db, secret, nowIso: '2026-12-11T09:00:00.000Z', logError: (m) => logs.push(m), publicUrl, linkAccess });
   return { status: r.status, headers: r.headers, json: r.body ? JSON.parse(r.body) : null };
 }
 
@@ -443,5 +444,89 @@ describe('the key stays out of logs', () => {
     } finally {
       for (const s of spies) s.mockRestore();
     }
+  });
+});
+
+describe('link block: CALENDAR_LINK_USER_IDS (order 16b)', () => {
+  const UNAVAILABLE = { error: 'Calendar links are not available yet' };
+
+  function as(access: LinkAccess) {
+    return (userId: number, method: string, body?: unknown) => call(userId, method, body, SAME_ORIGIN, SECRET, `https://${HOST}`, access);
+  }
+
+  it('GET reports linksAvailable per user; unset, invalid and other-id policies report false', () => {
+    const a = addUser(t.db, 'anna');
+    const b = addUser(t.db, 'bo');
+    const list = parseLinkAccess(` ${a.userId} `);
+    expect(as(list)(a.userId, 'GET').json.state.linksAvailable).toBe(true);
+    expect(as(list)(b.userId, 'GET').json.state.linksAvailable).toBe(false);
+    for (const policy of [LINK_ACCESS_NONE, parseLinkAccess(''), parseLinkAccess(`${a.userId},x`)]) {
+      expect(as(policy)(a.userId, 'GET').json.state.linksAvailable).toBe(false);
+    }
+    expect(as(LINK_ACCESS_ALL)(b.userId, 'GET').json.state.linksAvailable).toBe(true);
+  });
+
+  it('refuses enable with 403 before any write for unset, empty, malformed and other-id policies', () => {
+    const a = addUser(t.db, 'anna');
+    const b = addUser(t.db, 'bo');
+    // Give the user a row (preferences) so "no write" covers an existing row, not just a missing one.
+    const saved = as(LINK_ACCESS_NONE)(a.userId, 'PUT', prefsBody(stateOf(a.userId).revision));
+    expect(saved.status).toBe(200);
+    const policies = [LINK_ACCESS_NONE, parseLinkAccess(''), parseLinkAccess('  '), parseLinkAccess(`${a.userId},,${b.userId}`), parseLinkAccess(`${b.userId}`)];
+    for (const policy of policies) {
+      const before = tableDigests(t.db);
+      const r = as(policy)(a.userId, 'POST', { action: 'enable', revision: saved.json.state.revision });
+      expect(r.status).toBe(403);
+      expect(r.json).toMatchObject(UNAVAILABLE);
+      expect(r.json.state).toMatchObject({ enabled: false, linksAvailable: false });
+      expect(r.headers).toMatchObject(NO_STORE_HEADERS);
+      expect(tableDigests(t.db)).toEqual(before);
+    }
+  });
+
+  it('several allowed users each get a link; an unlisted one does not', () => {
+    const a = addUser(t.db, 'anna');
+    const b = addUser(t.db, 'bo');
+    const c = addUser(t.db, 'cid');
+    const policy = parseLinkAccess(`${a.userId}, ${c.userId}`);
+    const call2 = as(policy);
+    for (const u of [a, c]) {
+      const r = call2(u.userId, 'POST', { action: 'enable', revision: NO_ROW_REVISION });
+      expect(r.status).toBe(200);
+      expect(r.json.state).toMatchObject({ linkStatus: 'active', linksAvailable: true });
+    }
+    const before = tableDigests(t.db);
+    expect(call2(b.userId, 'POST', { action: 'enable', revision: NO_ROW_REVISION }).status).toBe(403);
+    expect(tableDigests(t.db)).toEqual(before);
+  });
+
+  it('after the permission is removed: regenerate is 403 with no write, revoke still works, preferences still save', () => {
+    const a = addUser(t.db, 'anna');
+    const on = as(parseLinkAccess(`${a.userId}`))(a.userId, 'POST', { action: 'enable', revision: NO_ROW_REVISION });
+    expect(on.status).toBe(200);
+    const removed = as(parseLinkAccess('999'));
+
+    const state = removed(a.userId, 'GET').json.state;
+    expect(state).toMatchObject({ enabled: true, linksAvailable: false });
+
+    const before = tableDigests(t.db);
+    const re = removed(a.userId, 'POST', { action: 'regenerate', revision: state.revision });
+    expect(re.status).toBe(403);
+    expect(re.json).toMatchObject(UNAVAILABLE);
+    expect(tableDigests(t.db)).toEqual(before);
+
+    const prefs = removed(a.userId, 'PUT', prefsBody(state.revision));
+    expect(prefs.status).toBe(200);
+
+    const off = removed(a.userId, 'DELETE', { revision: prefs.json.state.revision });
+    expect(off.status).toBe(200);
+    expect(off.json.state).toMatchObject({ enabled: false, linkStatus: 'off', linksAvailable: false });
+    expect(getFeedForUser(t.db, a.userId)?.linkHash).toBeNull();
+  });
+
+  it('checks the policy before the revision: a stale revision from an unlisted user is still 403, not 409', () => {
+    const a = addUser(t.db, 'anna');
+    const r = as(LINK_ACCESS_NONE)(a.userId, 'POST', { action: 'enable', revision: 'stale' });
+    expect(r.status).toBe(403);
   });
 });

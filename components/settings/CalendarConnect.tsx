@@ -16,6 +16,8 @@ const PAST_CHOICES = [7, 30, 90] as const;
 const FUTURE_CHOICES = [30, 90, 180, 365] as const;
 const NAME_MAX = 60;
 const MASK = '••••••••••••';
+// Boss-mandated wording (order 16b) for accounts not on CALENDAR_LINK_USER_IDS.
+const UNAVAILABLE_TEXT = 'Kalenderprenumeration är ännu inte tillgänglig för ditt konto.';
 
 type Draft = { calendarName: string; preferences: FeedPreferences };
 type Notice = { tone: 'info' | 'success' | 'error'; text: string };
@@ -23,13 +25,14 @@ type Confirm = null | 'regenerate' | 'revoke';
 
 type ApiResult =
   | { ok: true; state: SettingsState }
-  | { ok: false; kind: 'session' | 'conflict' | 'invalid' | 'misconfigured' | 'network' | 'server'; state?: SettingsState };
+  | { ok: false; kind: 'session' | 'conflict' | 'invalid' | 'unavailable' | 'misconfigured' | 'network' | 'server'; state?: SettingsState };
 
 const MESSAGES: Record<Exclude<ApiResult, { ok: true }>['kind'], string> = {
   session: 'Din session har gått ut. Logga in igen för att ändra kalenderprenumerationen.',
   conflict:
     'Kalenderprenumerationen ändrades nyss i en annan flik eller på en annan enhet. Vi har hämtat det senaste läget och tagit bort dina osparade ändringar – gör om dem och spara igen.',
   invalid: 'Något av värdena kunde inte sparas. Kontrollera fälten och försök igen.',
+  unavailable: UNAVAILABLE_TEXT,
   misconfigured: 'Kalenderlänkar kan inte skapas just nu på grund av ett serverfel. Kontakta administratören.',
   network: 'Kunde inte nå servern. Kontrollera anslutningen och försök igen.',
   server: 'Något gick fel på servern. Försök igen om en stund.',
@@ -63,6 +66,7 @@ async function api(method: string, body?: unknown): Promise<ApiResult> {
   if (res.ok && data.state) return { ok: true, state: data.state };
   if (res.status === 409) return { ok: false, kind: 'conflict', state: data.state };
   if (res.status === 400) return { ok: false, kind: 'invalid' };
+  if (res.status === 403 && data.state) return { ok: false, kind: 'unavailable', state: data.state };
   if (data.error === 'server_misconfigured') return { ok: false, kind: 'misconfigured' };
   return { ok: false, kind: 'server' };
 }
@@ -396,11 +400,17 @@ export default function CalendarConnect() {
             Med en personlig länk kan Google Kalender, Apple Kalender eller Outlook visa dina arbetspass. Länken är hemlig – den som har
             den kan se ditt schema.
           </p>
+          {!state.linksAvailable && (
+            <p id="calendar-feed-unavailable" className="mt-3 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">
+              {UNAVAILABLE_TEXT}
+            </p>
+          )}
           <button
             type="button"
-            disabled={busy}
+            disabled={busy || !state.linksAvailable}
+            aria-describedby={state.linksAvailable ? undefined : 'calendar-feed-unavailable'}
             onClick={() => mutate('POST', { action: 'enable' }, 'Kalenderprenumerationen är aktiverad. Lägg till länken i din kalenderapp.')}
-            className="btn-3d mt-3 w-full sm:w-auto min-h-[44px] rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
+            className="btn-3d mt-3 w-full sm:w-auto min-h-[44px] rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
           >
             Aktivera kalenderprenumeration
           </button>
@@ -415,6 +425,12 @@ export default function CalendarConnect() {
             </span>
           </div>
 
+          {!state.linksAvailable && (
+            <p role="status" className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">
+              {UNAVAILABLE_TEXT} Länken fungerar inte just nu, men du kan stänga av prenumerationen.
+            </p>
+          )}
+
           {/* 2. Link card */}
           {state.linkStatus === 'unreadable' ? (
             <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
@@ -425,7 +441,7 @@ export default function CalendarConnect() {
               </p>
               <button
                 type="button"
-                disabled={busy}
+                disabled={busy || !state.linksAvailable}
                 onClick={() => setConfirm('regenerate')}
                 className="btn-3d mt-3 w-full sm:w-auto min-h-[44px] rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
               >
@@ -486,7 +502,7 @@ export default function CalendarConnect() {
               {/* 3. Regenerate */}
               <button
                 type="button"
-                disabled={busy}
+                disabled={busy || !state.linksAvailable}
                 onClick={() => setConfirm('regenerate')}
                 className="mt-3 min-h-[44px] text-sm font-medium text-blue-700 underline-offset-2 hover:underline disabled:opacity-60"
               >

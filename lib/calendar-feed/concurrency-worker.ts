@@ -1,5 +1,6 @@
 import Database from 'better-sqlite3';
 import fs from 'fs';
+import { LINK_ACCESS_ALL } from './access';
 import { createFeedLimiters } from './limiter';
 import { handleFeedRequest } from './handler';
 import { decryptLinkKey, hashLinkKey } from './link';
@@ -82,7 +83,7 @@ if (mode === 'regen' || mode === 'mixed') {
   const fetchOnce = () => {
     const r = handleFeedRequest(
       { method: 'GET', key, headers: { get: () => null } },
-      { db, limiters: createFeedLimiters(), nowMs: Date.now(), logError: () => {} }
+      { db, limiters: createFeedLimiters(), linkAccess: LINK_ACCESS_ALL, nowMs: Date.now(), logError: () => {} }
     );
     fetches++;
     statuses[r.status] = (statuses[r.status] ?? 0) + 1;

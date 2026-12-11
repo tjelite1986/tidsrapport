@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { linksAllowedFor, type LinkAccess } from './access';
 import { collectFeedInput } from './collect';
 import { buildFeedEvents } from './events';
 import { buildIcs, etagMatches, icsEtag } from './ics';
@@ -15,7 +16,9 @@ import { findFeedByKey, markFetched } from './store';
 //   2. Client blocked by the invalid-key limiter -> 429 before any lookup, so a blocked client
 //      cannot keep testing keys.
 //   3. Lookup by hash. Malformed, unknown, revoked and disabled keys share one 404 response
-//      (same status, headers and body); a miss counts against the client.
+//      (same status, headers and body); a miss counts against the client. A valid key of a user
+//      who is not allowed calendar links (CALENDAR_LINK_USER_IDS, see access.ts) is treated as
+//      unknown, so it shares that 404 and can never reach the 304 path.
 //   4. Per-feed fetch limit -> 429.
 //   5. Build, then the conditional check. A revoked link fails at step 3, so it can never
 //      reach the 304 path or the body (phase C order, requirement 4).
@@ -49,6 +52,8 @@ export interface FeedResponse {
 export interface FeedDeps {
   db: Db;
   limiters: FeedLimiters;
+  /** Who may use calendar links; the route passes linkAccessFromEnv(). */
+  linkAccess: LinkAccess;
   nowMs: number;
   logError?: (message: string) => void;
 }
@@ -80,7 +85,7 @@ export function handleFeedRequest(req: FeedRequest, deps: FeedDeps): FeedRespons
   try {
     outcome = deps.db.transaction((): Outcome => {
       const feed = findFeedByKey(deps.db, req.key);
-      if (!feed) return { kind: 'unknown' };
+      if (!feed || !linksAllowedFor(deps.linkAccess, feed.userId)) return { kind: 'unknown' };
       feedId = feed.id;
       if (!deps.limiters.perFeed.hit(String(feed.id), deps.nowMs)) return { kind: 'limited', feedId: feed.id };
       const today = stockholmToday(deps.nowMs);

@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import { createHash } from 'crypto';
+import { linksAllowedFor, type LinkAccess } from './access';
 import { DEFAULT_PREFERENCES, type FeedPreferences } from './events';
 import { NO_STORE_HEADERS, type FeedResponse } from './handler';
 import { getFeedForUser, issueLink, revealLink, revokeLink, savePreferences, type FeedRow } from './store';
@@ -21,6 +22,10 @@ import { getFeedForUser, issueLink, revealLink, revokeLink, savePreferences, typ
 // mutation must send the revision it was based on; it is compared inside the same IMMEDIATE
 // transaction as the write. A stale revision answers 409 with the current state, so a second
 // tab or device cannot silently overwrite or regenerate a link the user never saw.
+//
+// Link block (before stage 2): enable/regenerate for a user who is not allowed calendar links
+// (CALENDAR_LINK_USER_IDS, see access.ts) answers 403 before any database write. Revoke and
+// preferences stay open to everyone, so a user taken off the list can always remove a link.
 
 type Db = Database.Database;
 
@@ -42,6 +47,8 @@ export interface SettingsState {
   calendarName: string | null;
   preferences: FeedPreferences;
   revision: string;
+  /** False when this user may not create or regenerate a link (revoke still works). */
+  linksAvailable: boolean;
 }
 
 export interface SettingsRequest {
@@ -59,6 +66,8 @@ export interface SettingsDeps {
   db: Db;
   secret: string | undefined | null;
   nowIso: string;
+  /** Who may create calendar links; the route passes linkAccessFromEnv(). */
+  linkAccess: LinkAccess;
   logError?: (message: string) => void;
   /** The app's public URL (NEXTAUTH_URL); decides whether the link may be sent, see transportIsSecure. */
   publicUrl?: string | null;
@@ -111,7 +120,13 @@ export function transportIsSecure(headers: { get(name: string): string | null },
   return false;
 }
 
-export function readState(db: Db, userId: number, secret: string | undefined | null, revealKey = true): SettingsState {
+export function readState(
+  db: Db,
+  userId: number,
+  secret: string | undefined | null,
+  revealKey = true,
+  linksAvailable = false
+): SettingsState {
   const feed = getFeedForUser(db, userId);
   const active = !!feed && feed.enabled && !!feed.linkHash;
   const key = active ? revealLink(db, userId, secret) : null;
@@ -125,6 +140,7 @@ export function readState(db: Db, userId: number, secret: string | undefined | n
     calendarName: feed?.calendarName ?? null,
     preferences: feed ? feed.preferences : { ...DEFAULT_PREFERENCES },
     revision: stateRevision(feed),
+    linksAvailable,
   };
 }
 
@@ -274,7 +290,8 @@ export function handleSettingsRequest(req: SettingsRequest, deps: SettingsDeps):
   const { db, secret, nowIso } = deps;
   const userId = req.userId as number;
   const secure = transportIsSecure(req.headers, deps.publicUrl);
-  const current = () => readState(db, userId, secret, secure);
+  const allowed = linksAllowedFor(deps.linkAccess, userId);
+  const current = () => readState(db, userId, secret, secure, allowed);
 
   if (method === 'GET') return json(200, { state: current() });
 
@@ -288,6 +305,9 @@ export function handleSettingsRequest(req: SettingsRequest, deps: SettingsDeps):
   try {
     if (method === 'POST') {
       const action = body.action;
+      if ((action === 'enable' || action === 'regenerate') && !allowed) {
+        return error(403, 'Calendar links are not available yet', { state: current() });
+      }
       if (action === 'enable') {
         if (!secret) return error(500, 'server_misconfigured');
         guarded(db, userId, revision, (f) => !isActive(f), () => issueLink(db, userId, secret, nowIso));

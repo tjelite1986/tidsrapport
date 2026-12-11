@@ -1,3 +1,4 @@
+import { linkAccessFromEnv } from '@/lib/calendar-feed/access';
 import { handleFeedRequest, type FeedResponse } from '@/lib/calendar-feed/handler';
 import { feedDb, feedLimiters } from '@/lib/calendar-feed/server';
 
@@ -17,7 +18,7 @@ function toResponse(r: FeedResponse): Response {
 
 function handle(req: Request, { params }: Ctx): Response {
   return toResponse(
-    handleFeedRequest({ method: req.method, key: params.key, headers: req.headers }, { db: feedDb, limiters: feedLimiters, nowMs: Date.now() })
+    handleFeedRequest({ method: req.method, key: params.key, headers: req.headers }, { db: feedDb, limiters: feedLimiters, linkAccess: linkAccessFromEnv(), nowMs: Date.now() })
   );
 }
 

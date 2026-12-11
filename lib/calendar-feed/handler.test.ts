@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { issueLink, revokeLink, savePreferences, getFeedForUser } from './store';
+import { LINK_ACCESS_NONE, parseLinkAccess } from './access';
 import { DEFAULT_PREFERENCES } from './events';
 import { NOT_FOUND_BODY, NO_STORE_HEADERS } from './handler';
 import { createFeedLimiters, FETCHES_PER_HOUR, INVALID_PER_MINUTE } from './limiter';
@@ -384,5 +385,51 @@ describe('sensitive data and logging', () => {
     } finally {
       for (const s of spies) s.mockRestore();
     }
+  });
+});
+
+describe('link block: CALENDAR_LINK_USER_IDS (order 16b)', () => {
+  it('an allowed user\'s key works; an unlisted user\'s valid key gets the unknown-key 404', () => {
+    const { ka, kb, a } = setupTwoUsers();
+    const policy = parseLinkAccess(` ${a.userId} `);
+    expect(fetchFeed(t.db, ka, { nowMs: NOW, linkAccess: policy }).status).toBe(200);
+    const blocked = fetchFeed(t.db, kb, { nowMs: NOW, linkAccess: policy });
+    const unknown = fetchFeed(t.db, 'A'.repeat(43), { nowMs: NOW, linkAccess: policy });
+    expect(blocked).toEqual(unknown);
+    expect(blocked.status).toBe(404);
+    expect(blocked.body).toBe(NOT_FOUND_BODY);
+  });
+
+  it('unset, empty and malformed policies 404 every key', () => {
+    const { ka, kb, a, b } = setupTwoUsers();
+    for (const policy of [LINK_ACCESS_NONE, parseLinkAccess(''), parseLinkAccess(`${a.userId},${b.userId},bad`)]) {
+      for (const k of [ka, kb]) expect(fetchFeed(t.db, k, { nowMs: NOW, linkAccess: policy }).status).toBe(404);
+    }
+  });
+
+  it('removing a user from the list cuts off the existing link at once, including If-None-Match (no 304)', () => {
+    const { ka, a } = setupTwoUsers();
+    const limiters = createFeedLimiters();
+    const ok = fetchFeed(t.db, ka, { nowMs: NOW, limiters, linkAccess: parseLinkAccess(`${a.userId}`) });
+    expect(ok.status).toBe(200);
+    const etag = ok.headers.ETag;
+    expect(fetchFeed(t.db, ka, { nowMs: NOW, limiters, linkAccess: parseLinkAccess(`${a.userId}`), headers: { 'If-None-Match': etag } }).status).toBe(304);
+
+    const fetchedBefore = getFeedForUser(t.db, a.userId);
+    const itemsBefore = t.db.prepare('SELECT * FROM calendar_feed_items ORDER BY rowid').all();
+    for (const headers of [{}, { 'If-None-Match': etag }, { 'If-None-Match': '*' }]) {
+      for (const method of ['GET', 'HEAD']) {
+        const r = fetchFeed(t.db, ka, { nowMs: NOW + 60_000, limiters, method, headers, linkAccess: parseLinkAccess('999') });
+        expect(r.status).toBe(404);
+        expect(r.headers.ETag).toBeUndefined();
+        expect(r.body).toBe(NOT_FOUND_BODY);
+      }
+    }
+    // A blocked fetch writes nothing: no fetch stamp, no item-state change.
+    expect(getFeedForUser(t.db, a.userId)).toEqual(fetchedBefore);
+    expect(t.db.prepare('SELECT * FROM calendar_feed_items ORDER BY rowid').all()).toEqual(itemsBefore);
+
+    // Back on the list, the same key works again (the link itself was never revoked).
+    expect(fetchFeed(t.db, ka, { nowMs: NOW + 120_000, limiters, linkAccess: parseLinkAccess(`${a.userId}`) }).status).toBe(200);
   });
 });

@@ -119,6 +119,31 @@ Known residual risks, accepted on these conditions:
 Verify after install: `curl -sI http://<host>:3000` from another machine must fail to connect,
 and the Calendar Connect settings page must show the link only when opened via `https://`.
 
+## Calendar Connect: who may create links
+
+`CALENDAR_LINK_USER_IDS` decides which accounts may create or regenerate a subscription link.
+The check is fail-closed and runs on the server, in the settings API and in the feed itself:
+
+| Value | Effect |
+|-------|--------|
+| unset, empty or only whitespace | nobody may create a link (the default) |
+| `12` or `12, 15,40` | only those user ids; whitespace around each id is ignored |
+| `*` | every user: the switch for opening the feature to all accounts |
+| anything else (`12,abc`, `12,,15`, `0`, `-3`, `12,*`, ...) | invalid: nobody, and the server logs one warning |
+
+One malformed id invalidates the whole value rather than being skipped, so a typo can never
+grant access to a different set of accounts than intended.
+
+- A user who is not allowed sees the create button disabled with the text
+  "Kalenderprenumeration är ännu inte tillgänglig för ditt konto." An attempt through the API
+  answers 403 before anything is written.
+- Removing an id cuts off that user's existing link at once: the feed answers the same 404 as an
+  unknown key, also for conditional requests (`If-None-Match` never gets a 304). The link is not
+  deleted; adding the id back makes it work again.
+- A user can always revoke their own link, whether or not they are on the list.
+- To open the feature for everyone later, set `CALENDAR_LINK_USER_IDS=*` and recreate the
+  container (`docker compose up -d`). No account has to be registered by hand.
+
 ## Miljövariabler
 
 Se `.env.example` för alla tillgängliga variabler.
@@ -130,6 +155,7 @@ Se `.env.example` för alla tillgängliga variabler.
 | `ANTHROPIC_API_KEY` | Nej | API-nyckel för Anthropic Claude — AI-schemaigenkänning och avläsning av lönespecar |
 | `OPENROUTER_API_KEY` | Nej | Alternativ nyckel för lönespec-avläsningen via OpenRouter; används före `ANTHROPIC_API_KEY` när båda är satta |
 | `OPENROUTER_MODEL` | Nej | Modell för lönespec-avläsningen, standard `anthropic/claude-opus-5` |
+| `CALENDAR_LINK_USER_IDS` | Nej | Who may create calendar subscription links; unset = nobody. See [Calendar Connect: who may create links](#calendar-connect-who-may-create-links) |
 
 ---
 

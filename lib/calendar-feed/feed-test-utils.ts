@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { LINK_ACCESS_ALL, type LinkAccess } from './access';
 import { handleFeedRequest, type FeedResponse } from './handler';
 import { createFeedLimiters, type FeedLimiters } from './limiter';
 
@@ -55,13 +56,15 @@ export interface FetchOpts {
   headers?: Record<string, string>;
   nowMs: number;
   limiters?: FeedLimiters;
+  /** Defaults to every user, so tests about other rules need no allow-list. */
+  linkAccess?: LinkAccess;
   logError?: (m: string) => void;
 }
 
 export function fetchFeed(db: Database.Database, key: string, opts: FetchOpts): FeedResponse {
   return handleFeedRequest(
     { method: opts.method ?? 'GET', key, headers: headersOf(opts.headers ?? {}) },
-    { db, nowMs: opts.nowMs, limiters: opts.limiters ?? createFeedLimiters(), logError: opts.logError }
+    { db, nowMs: opts.nowMs, limiters: opts.limiters ?? createFeedLimiters(), linkAccess: opts.linkAccess ?? LINK_ACCESS_ALL, logError: opts.logError }
   );
 }
 
