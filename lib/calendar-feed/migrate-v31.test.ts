@@ -1,4 +1,4 @@
-import { execFileSync } from 'child_process';
+import { spawnSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -14,8 +14,16 @@ const SCRIPT = path.join(ROOT, 'scripts/migrate-v31.ts');
 const TSX = path.join(ROOT, 'node_modules/.bin/tsx');
 const FEED_TABLES = ['calendar_feeds', 'calendar_feed_items', 'sqlite_autoindex_calendar_feeds_1', 'sqlite_autoindex_calendar_feeds_2', 'sqlite_autoindex_calendar_feed_items_1'];
 
+// A failing run becomes a plain test failure. The child's stack frames are left out of the
+// message: vitest parses frames found in an error and crashed reading the source map of a tsx
+// frame, so the run ended as "Test Run Error" with no failed test (sabotage C37, run 2).
 function runMigration(file: string): string {
-  return execFileSync(TSX, [SCRIPT, file], { cwd: ROOT, encoding: 'utf8' });
+  const r = spawnSync(TSX, [SCRIPT, file], { cwd: ROOT, encoding: 'utf8' });
+  if (r.status !== 0) {
+    const lines = String(r.stderr).split('\n').filter((l) => l.trim() && !/^\s*at /.test(l));
+    throw new Error(`migrate-v31 exited ${r.status ?? r.signal}: ${lines.slice(0, 5).join(' | ').replace(/\(?\/[^\s)]+:\d+(:\d+)?\)?/g, '<path>')}`);
+  }
+  return r.stdout;
 }
 
 function populate(t: TestDb) {
