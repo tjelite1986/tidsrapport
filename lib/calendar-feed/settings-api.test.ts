@@ -20,6 +20,7 @@ import { addUser, createTestDb, tableDigests, type TestDb } from './test-db';
 
 const SECRET = 'test-secret-settings-0000000000000000000000';
 const HOST = 'tidrapport.example.test';
+const FEED_ORIGIN = 'https://cal.example.test';
 const SAME_ORIGIN = { host: HOST, origin: `https://${HOST}`, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json', 'x-forwarded-proto': 'https' };
 
 let t: TestDb;
@@ -35,9 +36,9 @@ function headers(h: Record<string, string>) {
   return { get: (name: string) => lower[name.toLowerCase()] ?? null };
 }
 
-function call(userId: number | null, method: string, body?: unknown, h: Record<string, string> = SAME_ORIGIN, secret: string | null = SECRET, publicUrl: string | null = `https://${HOST}`, linkAccess: LinkAccess = LINK_ACCESS_ALL) {
+function call(userId: number | null, method: string, body?: unknown, h: Record<string, string> = SAME_ORIGIN, secret: string | null = SECRET, publicUrl: string | null = `https://${HOST}`, linkAccess: LinkAccess = LINK_ACCESS_ALL, feedOrigin: string | null = FEED_ORIGIN) {
   const req: SettingsRequest = { method, headers: headers(h), userId, body };
-  const r = handleSettingsRequest(req, { db: t.db, secret, nowIso: '2026-12-11T09:00:00.000Z', logError: (m) => logs.push(m), publicUrl, linkAccess });
+  const r = handleSettingsRequest(req, { db: t.db, secret, nowIso: '2026-12-11T09:00:00.000Z', logError: (m) => logs.push(m), publicUrl, linkAccess, feedOrigin });
   return { status: r.status, headers: r.headers, json: r.body ? JSON.parse(r.body) : null };
 }
 
@@ -48,7 +49,7 @@ function stateOf(userId: number): SettingsState {
 }
 
 function keyOf(s: SettingsState): string {
-  const m = /^\/api\/externalcalendars\/([A-Za-z0-9_-]{43})\/ics$/.exec(s.linkPath ?? '');
+  const m = /^https:\/\/cal\.example\.test\/api\/externalcalendars\/([A-Za-z0-9_-]{43})\/ics$/.exec(s.linkUrl ?? '');
   expect(m).not.toBeNull();
   return m![1];
 }
@@ -144,7 +145,7 @@ describe('link lifecycle', () => {
   it('starts off with default preferences and no row', () => {
     const u = addUser(t.db, 'anna');
     const s = stateOf(u.userId);
-    expect(s).toMatchObject({ enabled: false, linkStatus: 'off', linkPath: null, lastFetchedOn: null, revision: NO_ROW_REVISION });
+    expect(s).toMatchObject({ enabled: false, linkStatus: 'off', linkUrl: null, lastFetchedOn: null, revision: NO_ROW_REVISION });
     expect(s.preferences).toEqual(DEFAULT_PREFERENCES);
   });
 
@@ -164,7 +165,7 @@ describe('link lifecycle', () => {
 
     const off = call(u.userId, 'DELETE', { revision: re.json.state.revision });
     expect(off.status).toBe(200);
-    expect(off.json.state).toMatchObject({ enabled: false, linkStatus: 'off', linkPath: null });
+    expect(off.json.state).toMatchObject({ enabled: false, linkStatus: 'off', linkUrl: null });
     expect(findFeedByKey(t.db, k2)).toBeNull();
   });
 
@@ -201,13 +202,13 @@ describe('the link is only sent over HTTPS (phase E r2)', () => {
     const http = { ...SAME_ORIGIN, 'x-forwarded-proto': 'http' };
     const read = call(u.userId, 'GET', undefined, http);
     expect(read.status).toBe(200);
-    expect(read.json.state).toMatchObject({ linkStatus: 'active', linkPath: null, linkWithheld: true });
+    expect(read.json.state).toMatchObject({ linkStatus: 'active', linkUrl: null, linkWithheld: true });
     const re = call(u.userId, 'POST', { action: 'regenerate', revision: on.revision }, http);
     expect(re.status).toBe(200);
-    expect(re.json.state).toMatchObject({ linkStatus: 'active', linkPath: null, linkWithheld: true });
+    expect(re.json.state).toMatchObject({ linkStatus: 'active', linkUrl: null, linkWithheld: true });
     expect(JSON.stringify(re.json)).not.toMatch(/externalcalendars/);
     // Over HTTPS the link is back.
-    expect(call(u.userId, 'GET').json.state).toMatchObject({ linkWithheld: false, linkPath: expect.stringMatching(/^\/api\/externalcalendars\//) });
+    expect(call(u.userId, 'GET').json.state).toMatchObject({ linkWithheld: false, linkUrl: expect.stringMatching(/^https:\/\/cal\.example\.test\/api\/externalcalendars\//) });
   });
 
   it('the local http://localhost quick start shows the link; the same port reached over the LAN does not', () => {
@@ -218,9 +219,9 @@ describe('the link is only sent over HTTPS (phase E r2)', () => {
     const s0 = call(u.userId, 'GET', undefined, viaLoopback, SECRET, local).json.state;
     const on = call(u.userId, 'POST', { action: 'enable', revision: s0.revision }, viaLoopback, SECRET, local);
     expect(on.status).toBe(200);
-    expect(on.json.state).toMatchObject({ linkStatus: 'active', linkWithheld: false, linkPath: expect.stringMatching(/^\/api\/externalcalendars\//) });
+    expect(on.json.state).toMatchObject({ linkStatus: 'active', linkWithheld: false, linkUrl: expect.stringMatching(/^https:\/\/cal\.example\.test\/api\/externalcalendars\//) });
     const viaLan = { ...SAME_ORIGIN, host: '192.168.0.10:3000', 'x-forwarded-proto': 'http' };
-    expect(call(u.userId, 'GET', undefined, viaLan, SECRET, local).json.state).toMatchObject({ linkPath: null, linkWithheld: true });
+    expect(call(u.userId, 'GET', undefined, viaLan, SECRET, local).json.state).toMatchObject({ linkUrl: null, linkWithheld: true });
   });
 
   it('transportIsSecure follows the configured public URL', () => {
@@ -248,7 +249,7 @@ describe('secret rotation', () => {
     const u = addUser(t.db, 'anna');
     const oldKey = issueLink(t.db, u.userId, 'the-old-secret-000000000000000000000000000', '2026-12-01T00:00:00Z');
     const s = stateOf(u.userId);
-    expect(s).toMatchObject({ enabled: true, linkStatus: 'unreadable', linkPath: null });
+    expect(s).toMatchObject({ enabled: true, linkStatus: 'unreadable', linkUrl: null });
     expect(findFeedByKey(t.db, oldKey)?.userId).toBe(u.userId);
 
     const re = call(u.userId, 'POST', { action: 'regenerate', revision: s.revision });
@@ -268,7 +269,7 @@ describe('user isolation', () => {
 
     // B sees only its own (empty) state.
     const sb = stateOf(b.userId);
-    expect(sb).toMatchObject({ enabled: false, linkPath: null, revision: NO_ROW_REVISION });
+    expect(sb).toMatchObject({ enabled: false, linkUrl: null, revision: NO_ROW_REVISION });
     expect(JSON.stringify(sb)).not.toContain(ka);
 
     // B replaying A's revision acts on B's own row (and conflicts), never on A's.
@@ -349,7 +350,7 @@ describe('concurrent changes', () => {
     expect(tab2.status).toBe(409);
     expect(tab2.json.error).toBe('conflict');
     // The conflict hands back what is live now: tab 1's link, not a third one.
-    expect(tab2.json.state.linkPath).toBe(tab1.json.state.linkPath);
+    expect(tab2.json.state.linkUrl).toBe(tab1.json.state.linkUrl);
     expect(findFeedByKey(t.db, keyOf(tab1.json.state))?.userId).toBe(u.userId);
   });
 
@@ -368,7 +369,7 @@ describe('concurrent changes', () => {
     const second = call(u.userId, 'POST', { action: 'enable', revision: NO_ROW_REVISION });
     expect(first.status).toBe(200);
     expect(second.status).toBe(409);
-    expect(second.json.state.linkPath).toBe(first.json.state.linkPath);
+    expect(second.json.state.linkUrl).toBe(first.json.state.linkUrl);
   });
 
   it('a stale preference save does not overwrite a newer one', () => {
@@ -398,7 +399,7 @@ describe('concurrent changes', () => {
     const on = enable(u.userId);
     const again = call(u.userId, 'POST', { action: 'enable', revision: on.revision });
     expect(again.status).toBe(409);
-    expect(again.json.state.linkPath).toBe(on.linkPath);
+    expect(again.json.state.linkUrl).toBe(on.linkUrl);
     expect(findFeedByKey(t.db, keyOf(on))?.userId).toBe(u.userId);
   });
 

@@ -3,6 +3,7 @@ import { createHash } from 'crypto';
 import { linksAllowedFor, type LinkAccess } from './access';
 import { DEFAULT_PREFERENCES, type FeedPreferences } from './events';
 import { NO_STORE_HEADERS, type FeedResponse } from './handler';
+import { reportFeedOriginMissing } from './origin';
 import { getFeedForUser, issueLink, revealLink, revokeLink, savePreferences, type FeedRow } from './store';
 
 // Settings API for Calendar Connect 2.2 (phase D), served at /api/calendar-feed. The route file
@@ -17,6 +18,10 @@ import { getFeedForUser, issueLink, revealLink, revokeLink, savePreferences, typ
 //     without a CORS preflight, which this route never answers).
 //   - Every response carries NO_STORE_HEADERS (no-store, no-referrer, nosniff, noindex).
 //   - The link key is never logged; errors log the error class only.
+//   - The link is an absolute URL built only from CALENDAR_FEED_ORIGIN (parsed once in
+//     origin.ts) and the key. No request header (Host, X-Forwarded-Host, X-Forwarded-Proto,
+//     Forwarded, Origin) is used to build it; transportIsSecure() only decides whether the
+//     key may be sent at all. Without a valid origin no link is sent (fails closed).
 //
 // Concurrency: each state carries a `revision`, a hash of the fields a user can change. Every
 // mutation must send the revision it was based on; it is compared inside the same IMMEDIATE
@@ -38,10 +43,12 @@ export type LinkStatus = 'off' | 'active' | 'unreadable';
 export interface SettingsState {
   enabled: boolean;
   linkStatus: LinkStatus;
-  /** Path of the feed (`/api/externalcalendars/<key>/ics`); the client adds its own origin. */
-  linkPath: string | null;
+  /** Absolute https URL of the feed (`<CALENDAR_FEED_ORIGIN>/api/externalcalendars/<key>/ics`). */
+  linkUrl: string | null;
   /** True when a link exists but was not sent because the request did not arrive over HTTPS. */
   linkWithheld: boolean;
+  /** True when a link exists but cannot be shown because the server has no valid feed origin. */
+  linkUnconfigured: boolean;
   linkCreatedAt: string | null;
   lastFetchedOn: string | null;
   calendarName: string | null;
@@ -71,12 +78,19 @@ export interface SettingsDeps {
   logError?: (message: string) => void;
   /** The app's public URL (NEXTAUTH_URL); decides whether the link may be sent, see transportIsSecure. */
   publicUrl?: string | null;
+  /** Parsed CALENDAR_FEED_ORIGIN (the route passes FEED_ORIGIN); null = links are not sent. */
+  feedOrigin?: string | null;
 }
 
 export const NO_ROW_REVISION = 'none';
 
 export function feedLinkPath(key: string): string {
   return `/api/externalcalendars/${key}/ics`;
+}
+
+/** The absolute feed URL; built only from the configured origin, never from request data. */
+export function feedLinkUrl(origin: string, key: string): string {
+  return `${origin}${feedLinkPath(key)}`;
 }
 
 export function stateRevision(feed: FeedRow | null): string {
@@ -125,16 +139,21 @@ export function readState(
   userId: number,
   secret: string | undefined | null,
   revealKey = true,
-  linksAvailable = false
+  linksAvailable = false,
+  feedOrigin: string | null = null,
+  logError?: (message: string) => void
 ): SettingsState {
   const feed = getFeedForUser(db, userId);
   const active = !!feed && feed.enabled && !!feed.linkHash;
   const key = active ? revealLink(db, userId, secret) : null;
+  const unconfigured = !!key && revealKey && !feedOrigin;
+  if (unconfigured) reportFeedOriginMissing(logError);
   return {
     enabled: active,
     linkStatus: !active ? 'off' : key ? 'active' : 'unreadable',
-    linkPath: key && revealKey ? feedLinkPath(key) : null,
+    linkUrl: key && revealKey && feedOrigin ? feedLinkUrl(feedOrigin, key) : null,
     linkWithheld: !!key && !revealKey,
+    linkUnconfigured: unconfigured,
     linkCreatedAt: active ? feed!.linkCreatedAt : null,
     lastFetchedOn: feed?.lastFetchedOn ?? null,
     calendarName: feed?.calendarName ?? null,
@@ -291,7 +310,7 @@ export function handleSettingsRequest(req: SettingsRequest, deps: SettingsDeps):
   const userId = req.userId as number;
   const secure = transportIsSecure(req.headers, deps.publicUrl);
   const allowed = linksAllowedFor(deps.linkAccess, userId);
-  const current = () => readState(db, userId, secret, secure, allowed);
+  const current = () => readState(db, userId, secret, secure, allowed, deps.feedOrigin ?? null, deps.logError);
 
   if (method === 'GET') return json(200, { state: current() });
 
