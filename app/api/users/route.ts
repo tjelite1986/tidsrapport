@@ -7,6 +7,8 @@ import { deleteSyncItemsForUser } from '@/lib/schedule-sync/store';
 import { deleteNotificationsForUser } from '@/lib/notifications/store';
 import { deletePayslipRowsForUser, removePayslipFilesForUser } from '@/lib/payslips/store';
 import { deleteVacationDailyRatesForUser } from '@/lib/vacation-rate';
+import { deleteCalendarFeedForUser } from '@/lib/calendar-feed/store';
+import { feedDb } from '@/lib/calendar-feed/server';
 import { db, sqlite } from '@/lib/db';
 import { users, salarySettings } from '@/lib/db/schema';
 import { eq } from 'drizzle-orm';
@@ -163,6 +165,7 @@ export async function DELETE(req: NextRequest) {
     deleteNotificationsForUser(userId);
     deletePayslipRowsForUser(userId);
     deleteVacationDailyRatesForUser(userId);
+    deleteCalendarFeedForUser(feedDb, userId);
     sqlite.prepare('DELETE FROM users WHERE id = ?').run(userId);
   });
   cascadeDelete(id);
