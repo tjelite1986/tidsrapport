@@ -5,6 +5,7 @@ import { db } from '@/lib/db';
 import { userSettings } from '@/lib/db/schema';
 import { setManualVacationDailyRate } from '@/lib/vacation-rate';
 import { isValidDateString } from '@/lib/dates';
+import { validateSettingsInput } from '@/lib/settings/validate';
 import { eq } from 'drizzle-orm';
 
 export const dynamic = 'force-dynamic';
@@ -68,20 +69,11 @@ export async function PUT(req: NextRequest) {
   if (!session) return NextResponse.json({ error: 'Ej inloggad' }, { status: 401 });
 
   const userId = parseInt(session.user.id);
-  const body = await req.json();
+  const body = await req.json().catch(() => null);
 
-  // Validera contractLevel
-  const validContractLevels = ['16ar', '17ar', '18ar', '19ar', '1ar_erf', '2ar', '3plus'];
-  if (body.contractLevel !== undefined && !validContractLevels.includes(body.contractLevel)) {
-    return NextResponse.json({ error: 'Ogiltigt avtalsnivå' }, { status: 400 });
-  }
-
-  // Validera numeriska gränsvärden
-  if (body.taxRate !== undefined && (typeof body.taxRate !== 'number' || body.taxRate < 0 || body.taxRate > 100)) {
-    return NextResponse.json({ error: 'taxRate måste vara mellan 0 och 100' }, { status: 400 });
-  }
-  if (body.vacationPayRate !== undefined && (typeof body.vacationPayRate !== 'number' || body.vacationPayRate < 0 || body.vacationPayRate > 100)) {
-    return NextResponse.json({ error: 'vacationPayRate måste vara mellan 0 och 100' }, { status: 400 });
+  const validationError = validateSettingsInput(body);
+  if (validationError) {
+    return NextResponse.json({ error: validationError }, { status: 400 });
   }
 
   if (body.paydayDay !== undefined && body.paydayDay !== null) {
@@ -210,7 +202,10 @@ export async function PATCH(req: NextRequest) {
   if (!session) return NextResponse.json({ error: 'Ej inloggad' }, { status: 401 });
 
   const userId = parseInt(session.user.id);
-  const body = await req.json();
+  const body = await req.json().catch(() => null);
+  if (!body || typeof body !== 'object') {
+    return NextResponse.json({ error: 'Ogiltiga inställningar' }, { status: 400 });
+  }
 
   // Tillåt partiell uppdatering — bara fält som finns i body sätts
   const patch: Record<string, unknown> = {};
