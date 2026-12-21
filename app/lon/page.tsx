@@ -1,7 +1,7 @@
 'use client';
 
 import PageHeader from '@/components/ui/PageHeader';
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import TotalSummaryCard from '@/components/salary/TotalSummaryCard';
 import VacationPayTracker from '@/components/salary/VacationPayTracker';
 import { generatePayslipPDF, type PayslipDocumentData } from '@/lib/pdf/payslip-generator';
@@ -15,6 +15,8 @@ interface DayDetail {
   overtimeType: string;
   sickPay: number;
   entryType: string;
+  hourlyRate?: number;
+  rateOverridden?: boolean;
 }
 
 interface OBBreakdownItem {
@@ -63,6 +65,8 @@ export default function LonPage() {
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
   });
   const [salary, setSalary] = useState<SalaryData | null>(null);
+  const [salaryLoading, setSalaryLoading] = useState(true);
+  const [salaryError, setSalaryError] = useState('');
   const [expandedDay, setExpandedDay] = useState<string | null>(null);
   const [includeVacation, setIncludeVacation] = useState(false);
   const [vacationRefreshKey, setVacationRefreshKey] = useState(0);
@@ -91,10 +95,19 @@ export default function LonPage() {
 
   async function fetchSalary() {
     const workMonth = getWorkMonth(month);
-    // /api/salary is always scoped to the session user — admins cannot view
-    // other users' pay, so no user selector is offered
-    const res = await fetch(`/api/salary?month=${workMonth}`);
-    if (res.ok) setSalary(await res.json());
+    setSalaryLoading(true);
+    setSalaryError('');
+    try {
+      // /api/salary is always scoped to the session user — admins cannot view
+      // other users' pay, so no user selector is offered
+      const res = await fetch(`/api/salary?month=${workMonth}`);
+      if (!res.ok) throw new Error('fetch failed');
+      setSalary(await res.json());
+    } catch {
+      setSalaryError('Kunde inte hämta löneberäkningen. Kontrollera anslutningen och försök igen.');
+    } finally {
+      setSalaryLoading(false);
+    }
   }
 
   async function handleToggleVacation() {
@@ -143,8 +156,9 @@ export default function LonPage() {
       <div className="bg-white p-4 sm:p-6 rounded-xl card-3d border border-gray-100 mb-6">
         <div className="flex flex-wrap gap-4">
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Utbetalningsmånad</label>
+            <label htmlFor="payout-month" className="block text-sm font-medium text-gray-700 mb-1">Utbetalningsmånad</label>
             <input
+              id="payout-month"
               type="month"
               value={month}
               onChange={(e) => setMonth(e.target.value)}
@@ -168,11 +182,26 @@ export default function LonPage() {
         </div>
       </div>
 
+      {!salary && salaryLoading && (
+        <p role="status" className="text-sm text-gray-500">Hämtar löneberäkningen…</p>
+      )}
+      {!salary && !salaryLoading && salaryError && (
+        <div role="alert" className="bg-white p-4 sm:p-6 rounded-xl card-3d border border-red-100">
+          <p className="text-sm text-red-700">{salaryError}</p>
+          <button
+            onClick={fetchSalary}
+            className="mt-3 min-h-[44px] px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700"
+          >
+            Försök igen
+          </button>
+        </div>
+      )}
+
       {salary && (
-        <div className="space-y-6">
+        <div className={`space-y-6 ${salaryLoading ? 'opacity-60' : ''}`} aria-busy={salaryLoading}>
           {/* PDF Export */}
           <div className="flex flex-col sm:flex-row sm:justify-end gap-2">
-            {pdfError && <p className="text-sm text-red-600 sm:self-center">{pdfError}</p>}
+            {pdfError && <p role="alert" className="text-sm text-red-600 sm:self-center">{pdfError}</p>}
             <button
               onClick={exportPDF}
               disabled={pdfBusy}
@@ -215,15 +244,32 @@ export default function LonPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-200">
-                    {salary.days.map((day) => {
+                    {salary.days.map((day, dayIndex) => {
                       const dayTotal = day.basePay + (day.obResult?.totalOBAmount ?? 0) + day.overtimePay + day.sickPay;
+                      const rowKey = `${day.date}-${dayIndex}`; // a split day has two entries on one date
+                      const expanded = expandedDay === rowKey;
+                      const obSegments = (day.obResult?.segments ?? []).filter((seg) => seg.obAmount > 0);
                       return (
+                        <Fragment key={rowKey}>
                         <tr
-                          key={day.date}
                           className="cursor-pointer hover:bg-gray-50"
-                          onClick={() => setExpandedDay(expandedDay === day.date ? null : day.date)}
+                          onClick={() => setExpandedDay(expanded ? null : rowKey)}
                         >
-                          <td className="px-3 py-2">{day.date}</td>
+                          <td className="px-3 py-2">
+                            <button
+                              type="button"
+                              aria-expanded={expanded}
+                              aria-label={`${expanded ? 'Dölj' : 'Visa'} detaljer för ${day.date}`}
+                              className="inline-flex items-center gap-1 min-h-[44px] sm:min-h-0"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setExpandedDay(expanded ? null : rowKey);
+                              }}
+                            >
+                              <span aria-hidden="true" className={`inline-block transition-transform ${expanded ? 'rotate-90' : ''}`}>›</span>
+                              {day.date}
+                            </button>
+                          </td>
                           <td className="px-3 py-2">
                             <span className={`text-xs px-1.5 py-0.5 rounded ${
                               day.entryType === 'sick' ? 'bg-red-100 text-red-700' :
@@ -245,6 +291,51 @@ export default function LonPage() {
                           </td>
                           <td className="px-3 py-2 text-right font-medium">{formatCurrency(dayTotal)}</td>
                         </tr>
+                        {expanded && (
+                          <tr className="bg-gray-50">
+                            <td colSpan={7} className="px-3 py-3">
+                              <dl className="grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-2 text-sm">
+                                <div>
+                                  <dt className="text-gray-500">Timmar</dt>
+                                  <dd>{day.hours.toFixed(2)}h</dd>
+                                </div>
+                                {day.hourlyRate !== undefined && (
+                                  <div>
+                                    <dt className="text-gray-500">Timlön{day.rateOverridden ? ' (egen för passet)' : ''}</dt>
+                                    <dd>{formatCurrency(day.hourlyRate)}</dd>
+                                  </div>
+                                )}
+                                <div>
+                                  <dt className="text-gray-500">Grundlön</dt>
+                                  <dd>{formatCurrency(day.basePay)}</dd>
+                                </div>
+                                {day.sickPay > 0 && (
+                                  <div>
+                                    <dt className="text-gray-500">Sjuklön</dt>
+                                    <dd>{formatCurrency(day.sickPay)}</dd>
+                                  </div>
+                                )}
+                                {day.overtimePay > 0 && (
+                                  <div>
+                                    <dt className="text-gray-500">Övertid</dt>
+                                    <dd>{formatCurrency(day.overtimePay)}</dd>
+                                  </div>
+                                )}
+                                {obSegments.map((seg, i) => (
+                                  <div key={i}>
+                                    <dt className="text-gray-500">OB {seg.obPercent}%</dt>
+                                    <dd>{seg.hours.toFixed(2)}h · {formatCurrency(seg.obAmount)}</dd>
+                                  </div>
+                                ))}
+                                <div>
+                                  <dt className="text-gray-500">Totalt</dt>
+                                  <dd className="font-medium">{formatCurrency(dayTotal)}</dd>
+                                </div>
+                              </dl>
+                            </td>
+                          </tr>
+                        )}
+                        </Fragment>
                       );
                     })}
                   </tbody>
