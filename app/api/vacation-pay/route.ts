@@ -4,7 +4,7 @@ import { authOptions } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { timeEntries, users, userSettings, vacationPayWithdrawals, vacationPayInclusions, vacationDays } from '@/lib/db/schema';
 import { eq, desc } from 'drizzle-orm';
-import { calculateMonthlyPay, buildPaySettings, isPaidVacationDay, type TimeEntryForPay } from '@/lib/calculations';
+import { calculateMonthPay, previousMonth, sickDatesInMonth, buildPaySettings, isPaidVacationDay, type TimeEntryForPay } from '@/lib/calculations';
 import { parseBreakPeriods } from '@/lib/types/break-periods';
 import { lookupMonthlyTax } from '@/lib/tax-tables/tax-lookup';
 import { getVacationDailyRate } from '@/lib/vacation-rate';
@@ -65,6 +65,12 @@ function computeVacationPayState(userId: number) {
     .all()
     .filter((e) => e.date <= today);
 
+  // Entries on vacation days do not earn into the pot: /lon filters them
+  // out of the month (vacation replaces ordinary time), so the accrual
+  // basis here must too.
+  const allVacDays = db.select().from(vacationDays).where(eq(vacationDays.userId, userId)).all();
+  const vacationDates = new Set(allVacDays.map((v) => v.date));
+
   const entriesByMonth: Record<string, typeof allEntries> = {};
   for (const entry of allEntries) {
     const month = entry.date.substring(0, 7);
@@ -105,7 +111,15 @@ function computeVacationPayState(userId: number) {
         overtimeType: e.overtimeType,
         hourlyRateOverride: e.hourlyRateOverride,
       }));
-      const result = calculateMonthlyPay(payEntries, { ...paySettings, taxYear: year });
+      // Same month preparation as /lon: vacation-day filtering and the
+      // previous month's sick dates, so a sick period over a month
+      // boundary does not get a second karens in the pot.
+      const result = calculateMonthPay({
+        entries: payEntries,
+        vacationDates,
+        prevSickDates: sickDatesInMonth(allEntries, previousMonth(month)),
+        settings: { ...paySettings, taxYear: year },
+      });
       grossBeforeVacation = result.grossBeforeVacation;
       accrued = result.vacationPay;
     }
@@ -146,7 +160,6 @@ function computeVacationPayState(userId: number) {
   // drains exactly as fast as the salary pays.
   let vacationDaysPaidOut = 0;
   if (paySettings.vacationPayMode === 'separate') {
-    const allVacDays = db.select().from(vacationDays).where(eq(vacationDays.userId, userId)).all();
     const vacDaysByYear: Record<number, number> = {};
     for (const v of allVacDays) {
       if (!isPaidVacationDay(v.date)) continue;

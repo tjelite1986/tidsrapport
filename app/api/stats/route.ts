@@ -4,7 +4,7 @@ import { authOptions } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { timeEntries, projects, users, userSettings, vacationPayInclusions, vacationDays } from '@/lib/db/schema';
 import { eq, and, gte, lte, sql } from 'drizzle-orm';
-import { calculateMonthlyPay, buildPaySettings, isPaidVacationDay, type TimeEntryForPay, type PaySettings } from '@/lib/calculations';
+import { calculateMonthPay, previousMonth, sickDatesInMonth, buildPaySettings, isPaidVacationDay, type TimeEntryForPay, type PaySettings } from '@/lib/calculations';
 import { getVacationDailyRate } from '@/lib/vacation-rate';
 import { parseBreakPeriods } from '@/lib/types/break-periods';
 
@@ -155,19 +155,45 @@ export async function GET(req: NextRequest) {
     .all();
   const inclusionsByMonth = new Map(allInclusions.map((i) => [i.month, i.includeInSalary]));
 
-  // Group entries by month and calculate pay
+  // Group entries by month and calculate pay. A month with paid vacation
+  // days but no entries still has pay in /lon (vacation-days pay), so it
+  // gets a row here too instead of silently dropping out of the totals.
   const entriesByMonth = new Map<string, typeof allEntries>();
   for (const entry of allEntries) {
     const month = entry.date.slice(0, 7);
     if (!entriesByMonth.has(month)) entriesByMonth.set(month, []);
     entriesByMonth.get(month)!.push(entry);
   }
+  if (basePaySettings.vacationPayMode === 'separate') {
+    for (const month of paidVacationDaysByMonth.keys()) {
+      if (!allTime && !month.startsWith(`${year}-`)) continue;
+      if (!entriesByMonth.has(month)) entriesByMonth.set(month, []);
+    }
+  }
+
+  // Sick dates in December before the stats year, so January's karens
+  // context matches /lon even though those entries are outside the year.
+  const prevDecemberSick = allTime
+    ? []
+    : db
+        .select({ date: timeEntries.date, entryType: timeEntries.entryType })
+        .from(timeEntries)
+        .where(
+          and(
+            eq(timeEntries.userId, userId),
+            eq(timeEntries.entryType, 'sick'),
+            gte(timeEntries.date, `${parseInt(year) - 1}-12-01`),
+            lte(timeEntries.date, `${parseInt(year) - 1}-12-31`)
+          )
+        )
+        .all();
+  const sickContextEntries = [...allEntries, ...prevDecemberSick];
 
   const monthlyIncome: { month: string; basePay: number; obPay: number; overtimePay: number; grossPay: number; netPay: number }[] = [];
   const obDistributionMap = new Map<number, { hours: number; amount: number }>();
 
-  for (const [month, monthEntries] of entriesByMonth) {
-    const payEntries: TimeEntryForPay[] = monthEntries.filter((e) => !vacationDates.has(e.date)).map((e) => ({
+  for (const [month, monthEntries] of [...entriesByMonth.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+    const payEntries: TimeEntryForPay[] = monthEntries.map((e) => ({
       date: e.date,
       hours: e.hours,
       startTime: e.startTime,
@@ -198,7 +224,14 @@ export async function GET(req: NextRequest) {
       vacationDaysPay,
       vacationDaysCount,
     };
-    const result = calculateMonthlyPay(payEntries, paySettings);
+    // Same month preparation as /lon: vacation-day filtering and the
+    // previous month's sick dates (no second karens at month boundaries).
+    const result = calculateMonthPay({
+      entries: payEntries,
+      vacationDates,
+      prevSickDates: sickDatesInMonth(sickContextEntries, previousMonth(month)),
+      settings: paySettings,
+    });
     monthlyIncome.push({
       month,
       basePay: result.basePay,

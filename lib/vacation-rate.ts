@@ -1,7 +1,7 @@
 import { db, sqlite } from '@/lib/db';
-import { timeEntries, type User, type UserSetting } from '@/lib/db/schema';
+import { timeEntries, vacationDays, type User, type UserSetting } from '@/lib/db/schema';
 import { and, eq, gte, lte } from 'drizzle-orm';
-import { calculateMonthlyPay, buildPaySettings, type TimeEntryForPay } from '@/lib/calculations';
+import { calculateMonthPay, previousMonth, sickDatesInMonth, buildPaySettings, type TimeEntryForPay } from '@/lib/calculations';
 import { parseBreakPeriods } from '@/lib/types/break-periods';
 
 // Manual per-day rates, one per vacation year (migration v29). A payslip's
@@ -108,8 +108,39 @@ export function getVacationDailyRate(
     prevByMonth[m].push(e);
   }
 
+  // Same month preparation as /lon and the pot: entries on vacation days
+  // are filtered out, and each month starts from the previous month's sick
+  // dates (December of the year before for January).
+  const vacationDates = new Set(
+    db
+      .select({ date: vacationDays.date })
+      .from(vacationDays)
+      .where(
+        and(
+          eq(vacationDays.userId, userId),
+          gte(vacationDays.date, `${prevYear}-01-01`),
+          lte(vacationDays.date, `${prevYear}-12-31`)
+        )
+      )
+      .all()
+      .map((v) => v.date)
+  );
+  const prevDecemberSick = db
+    .select({ date: timeEntries.date, entryType: timeEntries.entryType })
+    .from(timeEntries)
+    .where(
+      and(
+        eq(timeEntries.userId, userId),
+        eq(timeEntries.entryType, 'sick'),
+        gte(timeEntries.date, `${prevYear - 1}-12-01`),
+        lte(timeEntries.date, `${prevYear - 1}-12-31`)
+      )
+    )
+    .all();
+  const sickContextEntries = [...prevYearEntries, ...prevDecemberSick];
+
   let prevYearPot = 0;
-  for (const monthEntries of Object.values(prevByMonth)) {
+  for (const [month, monthEntries] of Object.entries(prevByMonth)) {
     const payEntriesMonth: TimeEntryForPay[] = monthEntries.map((e) => ({
       date: e.date,
       hours: e.hours,
@@ -121,10 +152,12 @@ export function getVacationDailyRate(
       overtimeType: e.overtimeType,
       hourlyRateOverride: e.hourlyRateOverride,
     }));
-    const r = calculateMonthlyPay(
-      payEntriesMonth,
-      buildPaySettings(user, settings, { vacationPayMode: 'separate', taxYear: prevYear })
-    );
+    const r = calculateMonthPay({
+      entries: payEntriesMonth,
+      vacationDates,
+      prevSickDates: sickDatesInMonth(sickContextEntries, previousMonth(month)),
+      settings: buildPaySettings(user, settings, { vacationPayMode: 'separate', taxYear: prevYear }),
+    });
     prevYearPot += r.vacationPay;
   }
 

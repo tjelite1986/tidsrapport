@@ -42,7 +42,7 @@ interface SettingsRowLike {
 
 /**
  * Single source of truth for turning a users + user_settings row pair into
- * PaySettings. Every route that calls calculateMonthlyPay must build its
+ * PaySettings. Every route that prices a month must build its
  * settings here so rate history, salary mode and custom rates never drift
  * between /lon, /statistik, /semester and the calendar.
  */
