@@ -28,6 +28,11 @@ describe('middleware matcher', () => {
       '/api/time-entries',
       '/installningar',
       '/x/api/externalcalendars/abc/ics',
+      '/login-xyz',
+      '/api/demo-xyz',
+      '/api/authx/session',
+      '/sw.js.bak',
+      '/icon-192.png.evil',
     ]) {
       expect(protectedByAuth(p), p).toBe(true);
     }

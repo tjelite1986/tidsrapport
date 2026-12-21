@@ -118,6 +118,21 @@ export async function PUT(req: NextRequest) {
     return NextResponse.json({ error: 'Ogiltig lönetyp' }, { status: 400 });
   }
 
+  // An admin must not take over another admin's account: password, email
+  // and role changes on a different admin are refused (DELETE already
+  // protects admins the same way). Editing your own account is fine.
+  const target = db.select({ role: users.role, email: users.email }).from(users).where(eq(users.id, id)).get();
+  const changesCredentials =
+    !!password ||
+    (email !== undefined && email !== normalizeEmail(target?.email)) ||
+    (role !== undefined && role !== target?.role);
+  if (target?.role === 'admin' && id !== parseInt(session.user.id) && changesCredentials) {
+    return NextResponse.json(
+      { error: 'Ett annat administratörskontos lösenord, e-post eller roll kan inte ändras' },
+      { status: 403 }
+    );
+  }
+
   if (email) {
     const clash = db.select({ id: users.id }).from(users)
       .where(sql`lower(${users.email}) = ${email}`).get();
