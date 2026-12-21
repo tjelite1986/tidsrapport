@@ -9,6 +9,7 @@ import { parseBreakPeriods, serializeBreakPeriods, sumBreakMinutes } from '@/lib
 import { BreakRule } from '@/lib/calculations';
 import { parseRateOverride } from '@/lib/calculations/contracts';
 import { validateEntryInput } from '@/lib/time-entries/validate-input';
+import { parseDecimalInput } from '@/lib/numbers';
 
 export const dynamic = 'force-dynamic';
 
@@ -93,7 +94,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Projektet finns inte eller tillhör inte dig' }, { status: 404 });
   }
 
-  let calculatedHours = hours ? parseFloat(hours) : 0;
+  let calculatedHours = hours ? (parseDecimalInput(hours) ?? 0) : 0;
   let actualBreak = 0;
   let serializedBreakPeriods: string | null = null;
 
@@ -162,7 +163,7 @@ export async function PUT(req: NextRequest) {
     return NextResponse.json({ error: 'Projektet finns inte eller tillhör inte dig' }, { status: 404 });
   }
 
-  let calculatedHours = hours ? parseFloat(hours) : 0;
+  let calculatedHours = hours ? (parseDecimalInput(hours) ?? 0) : 0;
   let actualBreak = 0;
   let serializedBreakPeriods: string | null = null;
 

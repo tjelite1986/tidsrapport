@@ -9,6 +9,7 @@ import { parseBreakPeriods } from '@/lib/types/break-periods';
 import { lookupMonthlyTax } from '@/lib/tax-tables/tax-lookup';
 import { getVacationDailyRate } from '@/lib/vacation-rate';
 import { listPayslips } from '@/lib/payslips/store';
+import { parseDecimalInput } from '@/lib/numbers';;
 import { payslipBasesByWorkMonth } from '@/lib/payslips/vacation-base';
 
 export const dynamic = 'force-dynamic';
@@ -235,10 +236,10 @@ export async function POST(req: NextRequest) {
   if (!session) return NextResponse.json({ error: 'Ej inloggad' }, { status: 401 });
 
   const userId = parseInt(session.user.id);
-  const body = await req.json();
+  const body = await req.json().catch(() => null);
 
-  const amount = parseFloat(body.amount);
-  if (!Number.isFinite(amount) || amount <= 0) {
+  const amount = parseDecimalInput(body?.amount);
+  if (amount === null || amount <= 0) {
     return NextResponse.json({ error: 'Ogiltigt belopp' }, { status: 400 });
   }
 
@@ -276,7 +277,7 @@ export async function POST(req: NextRequest) {
       amount,
       tax,
       netAmount,
-      note: body.note || null,
+      note: typeof body.note === 'string' && body.note.trim() ? body.note.trim().slice(0, 500) : null,
     })
     .returning()
     .get();

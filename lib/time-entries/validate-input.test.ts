@@ -27,6 +27,20 @@ describe('validateEntryInput', () => {
     expect(validateEntryInput({ breakMinutes: 30 }, { requireDate: false })).toBeNull();
   });
 
+  it('rejects break periods outside the shift or overlapping', () => {
+    const shift = { startTime: '08:00', endTime: '16:00' };
+    expect(validateEntryInput({ ...shift, breakPeriods: [{ start: '20:00', end: '21:00' }] }, { requireDate: false })).toMatch(/utanför/);
+    expect(validateEntryInput({ ...shift, breakPeriods: [{ start: '12:00', end: '13:00' }, { start: '12:00', end: '13:00' }] }, { requireDate: false })).toMatch(/överlappar/);
+    expect(validateEntryInput({ ...shift, breakPeriods: [{ start: '12:00', end: '12:30' }] }, { requireDate: false })).toBeNull();
+    // Overnight shift: a break after midnight is inside.
+    expect(validateEntryInput({ startTime: '22:00', endTime: '06:00', breakPeriods: [{ start: '01:00', end: '01:30' }] }, { requireDate: false })).toBeNull();
+  });
+
+  it('rejects hours with trailing junk, accepts Swedish decimal comma', () => {
+    expect(validateEntryInput({ hours: '8abc' }, { requireDate: false })).toMatch(/Timmar/);
+    expect(validateEntryInput({ hours: '7,5' }, { requireDate: false })).toBeNull();
+  });
+
   it('rejects break periods with invalid times', () => {
     expect(validateEntryInput({ breakPeriods: [{ start: '99:99', end: '12:00' }] }, { requireDate: false })).toMatch(/rastperiod/);
     expect(validateEntryInput({ breakPeriods: 'x' }, { requireDate: false })).toMatch(/rastperioder/);

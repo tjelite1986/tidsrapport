@@ -3,6 +3,7 @@
 // message (Swedish, as the API has always answered) or null when valid.
 import { isValidDateString } from '@/lib/dates';
 import { parseRateOverride } from '@/lib/calculations/contracts';
+import { parseDecimalInput } from '@/lib/numbers';
 
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const ENTRY_TYPES = new Set(['work', 'sick', 'vab']);
@@ -23,10 +24,10 @@ export function validateEntryInput(
   if (startTime != null && startTime !== '' && !isValidTime(startTime)) return 'Ogiltig starttid (HH:MM)';
   if (endTime != null && endTime !== '' && !isValidTime(endTime)) return 'Ogiltig sluttid (HH:MM)';
   if (hours !== undefined && hours !== null && hours !== '') {
-    const parsed = parseFloat(hours);
+    const parsed = parseDecimalInput(hours);
     // Reject instead of silently keeping the old value on PUT: an edit that
     // looks saved but kept the previous hours is worse than an error.
-    if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 24) {
+    if (parsed === null || parsed <= 0 || parsed > 24) {
       return 'Timmar måste vara större än 0 (max 24)';
     }
   }
@@ -42,6 +43,29 @@ export function validateEntryInput(
       if (!period || !isValidTime(period.start) || !isValidTime(period.end)) {
         return 'Ogiltig rastperiod (HH:MM krävs)';
       }
+    }
+    // Periods must lie inside the shift and not overlap: otherwise the break
+    // deducted from paid hours differs from the break OB allocation sees,
+    // and OB hours no longer add up to paid hours.
+    const toMinutes = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+    const hasShift = isValidTime(startTime) && isValidTime(endTime);
+    const shiftStart = hasShift ? toMinutes(startTime) : 0;
+    let shiftEnd = hasShift ? toMinutes(endTime) : 1440;
+    if (hasShift && shiftEnd <= shiftStart) shiftEnd += 1440;
+    const placed: { start: number; end: number }[] = [];
+    for (const period of breakPeriods) {
+      const start = toMinutes(period.start);
+      let end = toMinutes(period.end);
+      if (end <= start) end += 1440;
+      const inside = [0, 1440]
+        .map((offset) => ({ start: start + offset, end: end + offset }))
+        .find((p) => p.start >= shiftStart && p.end <= shiftEnd);
+      if (hasShift && !inside) return 'Rasten ligger utanför passet';
+      placed.push(inside ?? { start, end });
+    }
+    placed.sort((a, b) => a.start - b.start);
+    for (let i = 1; i < placed.length; i++) {
+      if (placed[i].start < placed[i - 1].end) return 'Rastperioderna överlappar varandra';
     }
   }
   if (entryType !== undefined && !ENTRY_TYPES.has(entryType)) return 'Ogiltig posttyp';
