@@ -2,13 +2,12 @@ import { db } from '@/lib/db';
 import { timeEntries, users, userSettings, vacationPayInclusions, vacationDays } from '@/lib/db/schema';
 import { eq, and, gte, lte } from 'drizzle-orm';
 import {
-  calculateMonthlyPay,
+  calculateMonthPay,
+  previousMonth,
   buildPaySettings,
-  buildSickContext,
   countPaidVacationDays,
   type PaySettings,
   type TimeEntryForPay,
-  type SickDayContext,
 } from '@/lib/calculations';
 import { getVacationDailyRate } from '@/lib/vacation-rate';
 import { parseBreakPeriods } from '@/lib/types/break-periods';
@@ -42,6 +41,7 @@ export function computeMonthlySalary(userId: number, month: string | null) {
     .all();
 
   const payEntries: TimeEntryForPay[] = entries.map((e) => ({
+    id: e.id,
     date: e.date,
     hours: e.hours,
     startTime: e.startTime,
@@ -60,21 +60,18 @@ export function computeMonthlySalary(userId: number, month: string | null) {
         .get()
     : null;
 
-  // Bygg sjukdagskontext från föregående månad för att hantera karensdag vid månadsskifte
-  let prevSickContext: SickDayContext | undefined;
+  // Sjukdagar i föregående månad, så att en sjukperiod över månadsskiftet
+  // inte får en andra karensdag. Samma kontextfönster på alla ytor — se
+  // calculateMonthPay.
+  let prevSickDates: string[] = [];
   if (month) {
-    const [y, m] = month.split('-').map(Number);
-    const prevMonthDate = new Date(y, m - 2, 1); // föregående månad
-    const prevMonthStr = `${prevMonthDate.getFullYear()}-${String(prevMonthDate.getMonth() + 1).padStart(2, '0')}`;
+    const prevMonthStr = previousMonth(month);
     const prevEntries = db
       .select()
       .from(timeEntries)
       .where(and(eq(timeEntries.userId, userId), gte(timeEntries.date, `${prevMonthStr}-01`), lte(timeEntries.date, `${prevMonthStr}-31`)))
       .all();
-    const prevSickDates = prevEntries.filter((e) => e.entryType === 'sick').map((e) => e.date);
-    if (prevSickDates.length > 0) {
-      prevSickContext = buildSickContext(prevSickDates);
-    }
+    prevSickDates = prevEntries.filter((e) => e.entryType === 'sick').map((e) => e.date);
   }
 
   const vacationPayMode = (settings?.vacationPayMode ?? 'included') as 'included' | 'separate';
@@ -108,10 +105,15 @@ export function computeMonthlySalary(userId: number, month: string | null) {
     vacationDaysCount,
   });
 
-  // Filtrera bort tidinlägg på semesterdagar — de ersätts av vacationDaysPay
-  const filteredPayEntries = payEntries.filter((e) => !vacationDates.has(e.date));
-
-  const result = calculateMonthlyPay(filteredPayEntries, paySettings, prevSickContext);
+  // calculateMonthPay filtrerar bort tidinlägg på semesterdagar (de ersätts
+  // av vacationDaysPay) och startar sjukkedjan från prevSickDates — samma
+  // förberedelse som kalender, semesterpott och statistik använder.
+  const result = calculateMonthPay({
+    entries: payEntries,
+    vacationDates,
+    prevSickDates,
+    settings: paySettings,
+  });
 
   return {
     user: { id: user.id, name: user.name, salaryType: user.salaryType },

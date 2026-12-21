@@ -13,7 +13,7 @@ interface CalendarEntry {
   endTime: string | null;
   entryType: string;
   projectName: string;
-  pay?: { grossPay: number };
+  pay?: { grossPay: number } | null;
 }
 
 interface ScheduleEntry {
@@ -58,6 +58,12 @@ interface Props {
   weekCount?: 2 | 4;
   /** A day to point out, e.g. the one a notice links to */
   highlightDate?: string | null;
+  /**
+   * The month's gross from the shared salary computation (calendar-data
+   * `months`), identical to /lon. Falls back to summing entry gross when
+   * not provided.
+   */
+  monthGrossPay?: number | null;
 }
 
 const dayHeaders = ['Mån', 'Tis', 'Ons', 'Tor', 'Fre', 'Lör', 'Sön'];
@@ -69,7 +75,7 @@ function formatCurrency(amount: number) {
 
 export default function CalendarMonthView({
   year, month, entries, vacationDays = [], events = [], onEventClick, onDayClick, onEntryClick, onPrev, onNext,
-  scheduleA, scheduleB, scheduleC, scheduleD, referenceDate, weekCount, highlightDate,
+  scheduleA, scheduleB, scheduleC, scheduleD, referenceDate, weekCount, highlightDate, monthGrossPay,
 }: Props) {
   const now = new Date();
   const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
@@ -108,7 +114,7 @@ export default function CalendarMonthView({
   }
 
   const totalHours = entries.reduce((sum, e) => sum + e.hours, 0);
-  const totalPay = entries.reduce((sum, e) => sum + (e.pay?.grossPay ?? 0), 0);
+  const totalPay = monthGrossPay ?? entries.reduce((sum, e) => sum + (e.pay?.grossPay ?? 0), 0);
 
   return (
     <div>

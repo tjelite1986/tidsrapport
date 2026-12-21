@@ -145,6 +145,7 @@ export default function TidPage() {
   const [calendarView, setCalendarView] = useState<'week' | 'month'>('month');
   const [monthYear, setMonthYear] = useState(() => ({ year: new Date().getFullYear(), month: new Date().getMonth() }));
   const [calendarEntries, setCalendarEntries] = useState<any[]>([]);
+  const [calendarMonthGrossPay, setCalendarMonthGrossPay] = useState<number | null>(null);
   const [calendarVacationDays, setCalendarVacationDays] = useState<{ date: string; dailyPay: number; note: string | null }[]>([]);
   const [calendarEvents, setCalendarEvents] = useState<(CalendarEventDraft & { id: number })[]>([]);
 
@@ -246,8 +247,9 @@ export default function TidPage() {
       .then((data) => {
         setCalendarEntries(data.entries || []);
         setCalendarVacationDays(data.vacationDays || []);
+        setCalendarMonthGrossPay(data.months?.[0]?.grossPay ?? null);
       })
-      .catch(() => setCalendarEntries([]));
+      .catch(() => { setCalendarEntries([]); setCalendarMonthGrossPay(null); });
   }
 
   function calendarRange(): { start: string; end: string } {
@@ -786,6 +788,7 @@ export default function TidPage() {
             year={monthYear.year}
             month={monthYear.month}
             entries={calendarEntries}
+            monthGrossPay={calendarMonthGrossPay}
             vacationDays={calendarVacationDays}
             events={calendarEvents}
             onEventClick={setEventDraft}

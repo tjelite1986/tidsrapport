@@ -4,15 +4,38 @@ import { authOptions } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { timeEntries, projects, userSettings, users, vacationDays } from '@/lib/db/schema';
 import { eq, and, gte, lte } from 'drizzle-orm';
-import { calculateOB, type WorkplaceType } from '@/lib/calculations/ob';
-import { buildSickContext, advanceSickChain, parseRateHistory, isPaidVacationDay } from '@/lib/calculations';
-import type { SickDayContext } from '@/lib/calculations';
+import { allocateEntryPay, isPaidVacationDay } from '@/lib/calculations';
+import { computeMonthlySalary } from '@/lib/salary/monthly';
 import { getVacationDailyRate } from '@/lib/vacation-rate';
-import { resolveHourlyRate } from '@/lib/calculations/contracts';
 import { parseBreakPeriods } from '@/lib/types/break-periods';
-import { addDaysToDateString, isValidDateString } from '@/lib/dates';
+import { isValidDateString } from '@/lib/dates';
 
 export const dynamic = 'force-dynamic';
+
+// The calendar prices whole work months through the same computation as
+// /lon (computeMonthlySalary -> calculateMonthPay) and allocates the month
+// amounts back to single entries (allocateEntryPay), so a shift, a day and
+// the month total in the calendar always agree with the salary page —
+// fixed_plus, table tax, vacation inclusion and karens included. A range
+// is therefore capped at a year of month computations.
+const MAX_RANGE_DAYS = 366;
+
+function monthsInRange(startDate: string, endDate: string): string[] {
+  const months: string[] = [];
+  let [y, m] = startDate.slice(0, 7).split('-').map(Number);
+  const endMonth = endDate.slice(0, 7);
+  for (;;) {
+    const month = `${y}-${String(m).padStart(2, '0')}`;
+    months.push(month);
+    if (month >= endMonth) break;
+    m += 1;
+    if (m > 12) {
+      m = 1;
+      y += 1;
+    }
+  }
+  return months;
+}
 
 export async function GET(req: NextRequest) {
   const session = await getServerSession(authOptions);
@@ -26,22 +49,19 @@ export async function GET(req: NextRequest) {
   if (!isValidDateString(startDate) || !isValidDateString(endDate)) {
     return NextResponse.json({ error: 'startDate och endDate krävs (YYYY-MM-DD)' }, { status: 400 });
   }
+  const rangeDays =
+    Math.round(
+      (new Date(endDate + 'T12:00:00').getTime() - new Date(startDate + 'T12:00:00').getTime()) /
+        (1000 * 60 * 60 * 24)
+    ) + 1;
+  if (rangeDays > MAX_RANGE_DAYS) {
+    return NextResponse.json({ error: 'Perioden är för lång (max 366 dagar)' }, { status: 400 });
+  }
 
   const user = db.select().from(users).where(eq(users.id, userId)).get();
+  if (!user) return NextResponse.json({ error: 'Användare hittades inte' }, { status: 404 });
   const settings = db.select().from(userSettings).where(eq(userSettings.userId, userId)).get();
-
-  const workplaceType = (settings?.workplaceType as WorkplaceType) ?? 'none';
-  const contractLevel = settings?.contractLevel ?? '3plus';
-  const taxRate = settings?.taxRate ?? 30;
-  const vacationPayRate = settings?.vacationPayRate ?? 12;
   const vacationPayMode = (settings?.vacationPayMode as 'included' | 'separate') ?? 'included';
-  const salaryMode = (settings?.salaryMode ?? 'contract') as 'contract' | 'hourly' | 'fixed_plus';
-  // Flat rate fallback, matching the salary route: hourly mode prefers the per-user custom rate.
-  const flatRate = salaryMode === 'hourly'
-    ? (settings?.customHourlyRate ?? user?.hourlyRate ?? null)
-    : (user?.hourlyRate ?? null);
-  // Personal date-effective rate history (overrides flatRate per entry date)
-  const rateHistory = parseRateHistory(settings?.hourlyRateHistory);
 
   const entries = db
     .select({
@@ -72,144 +92,74 @@ export async function GET(req: NextRequest) {
     )
     .all();
 
-  // Hämta sjukdagsstate från perioden precis före vyfönstret för korrekt karensdag-hantering
-  // (30 dagars fönster så att kedjor med 5-dagarsgap fångas)
-  const prevEntries = db
-    .select({ date: timeEntries.date, entryType: timeEntries.entryType })
-    .from(timeEntries)
-    .where(
-      and(
-        eq(timeEntries.userId, userId),
-        gte(timeEntries.date, addDaysToDateString(startDate, -30)),
-        lte(timeEntries.date, addDaysToDateString(startDate, -1))
-      )
-    )
-    .all();
-
-  let sickCtx: SickDayContext = buildSickContext(
-    prevEntries.filter((e) => e.entryType === 'sick').map((e) => e.date)
-  );
-
-  // Sortera poster efter datum för korrekt sekventiell beräkning
-  const sortedEntries = [...entries].sort((a, b) => a.date.localeCompare(b.date));
-  const enrichedMap = new Map<number, Omit<(typeof entries)[0], 'breakPeriods'> & { breakPeriods: import('@/lib/types/break-periods').BreakPeriod[] | null; pay: object }>();
-
-  for (const entry of sortedEntries) {
-    // A per-shift rate wins over every other source, as in calculateMonthlyPay
-    const rateOverridden = entry.hourlyRateOverride != null;
-    const hourlyRate = rateOverridden
-      ? entry.hourlyRateOverride!
-      : resolveHourlyRate(entry.date, { rateHistory, flatRate, contractLevel });
-    let basePay = 0;
-    let obAmount = 0;
-    let obSegments: { hours: number; obPercent: number; obAmount: number }[] = [];
-    let overtimePay = 0;
-    let sickPay = 0;
-
-    if (entry.entryType === 'sick') {
-      // Återinsjuknanderegeln: gap på upp till 5 kalenderdagar fortsätter perioden
-      sickCtx = advanceSickChain(sickCtx, entry.date);
-      // Dag 1 = karensdag = 0 kr, dag 2+ = 80%
-      sickPay = sickCtx.consecutiveSickDays === 1 ? 0 : hourlyRate * entry.hours * 0.8;
-    } else if (entry.entryType === 'vab') {
-      // VAB: Försäkringskassan betalar, arbetsgivaren 0 kr. Neutral mot sjukdagskedjan.
-    } else {
-      // Arbetsdagar bryter inte sjukdagskedjan (återinsjuknanderegeln)
-      basePay = hourlyRate * entry.hours;
-
-      if (entry.startTime && entry.endTime && workplaceType !== 'none') {
-        const obResult = calculateOB(
-          entry.date,
-          entry.startTime,
-          entry.endTime,
-          entry.breakMinutes ?? 0,
-          hourlyRate,
-          workplaceType,
-          parseBreakPeriods(entry.breakPeriods)
-        );
-        obAmount = obResult.totalOBAmount;
-        obSegments = obResult.segments.filter((s) => s.obAmount > 0).map((s) => ({
-          hours: s.hours,
-          obPercent: s.obPercent,
-          obAmount: s.obAmount,
-        }));
+  // Price every work month the range touches exactly as /lon does, even
+  // when the range is a single day: the per-entry amounts are allocations
+  // of that month, so they are the same in the week view, the month view
+  // and the entry dialog.
+  const payByEntryId = new Map<number, ReturnType<typeof allocateEntryPay> extends Map<number, infer V> ? V : never>();
+  const months = [];
+  if (rangeDays > 0) {
+    for (const month of monthsInRange(startDate, endDate)) {
+      const salary = computeMonthlySalary(userId, month);
+      if (!salary) continue;
+      for (const [entryId, pay] of allocateEntryPay(salary, salary.settings)) {
+        payByEntryId.set(entryId, pay);
       }
-
-      if (entry.overtimeType === 'mertid') {
-        overtimePay = hourlyRate * entry.hours * 0.35;
-      } else if (entry.overtimeType === 'enkel') {
-        overtimePay = hourlyRate * entry.hours * 0.35;
-      } else if (entry.overtimeType === 'kvalificerad') {
-        overtimePay = hourlyRate * entry.hours * 0.70;
-      }
-
-      // Butik: OB och övertid staplas inte — den högre vinner (samma regel som calculateMonthlyPay)
-      if (workplaceType === 'butik' && obAmount > 0 && overtimePay > 0) {
-        if (overtimePay > obAmount) {
-          obAmount = 0;
-          obSegments = [];
-        } else {
-          overtimePay = 0;
-        }
-      }
+      months.push({
+        month,
+        basePay: salary.basePay,
+        totalOB: salary.totalOB,
+        totalOvertimePay: salary.totalOvertimePay,
+        sickPay: salary.sickPay,
+        grossBeforeVacation: salary.grossBeforeVacation,
+        vacationPay: salary.vacationPay,
+        vacationPayPaid: salary.vacationPayPaid,
+        vacationDaysPay: salary.vacationDaysPay,
+        vacationDaysCount: salary.vacationDaysCount,
+        grossPay: salary.grossPay,
+        tax: salary.tax,
+        netPay: salary.netPay,
+        karensHours: salary.karensHours,
+        sickDays: salary.sickDays,
+        workHours: salary.workHours,
+        totalHours: salary.totalHours,
+      });
     }
-
-    const grossPay = basePay + obAmount + overtimePay + sickPay;
-    // Beräkna semesterersättning för visning oavsett läge.
-    // 'separate': läggs i potten, ingår INTE i bruttolönen eller skatteunderlaget.
-    // 'included': läggs till bruttolönen och skattas ihop med lönen.
-    const vacationPay = grossPay * (vacationPayRate / 100);
-    const vacationPayInSalary = vacationPayMode === 'included' ? vacationPay : 0;
-    const totalGross = grossPay + vacationPayInSalary;
-    const tax = totalGross * (taxRate / 100);
-    const netPay = totalGross - tax;
-
-    enrichedMap.set(entry.id, {
-      ...entry,
-      breakPeriods: parseBreakPeriods(entry.breakPeriods),
-      pay: {
-        basePay,
-        obAmount,
-        obSegments,
-        overtimePay,
-        sickPay,
-        grossPay,
-        vacationPay,
-        tax,
-        netPay,
-        hourlyRate,
-        rateOverridden,
-      },
-    });
   }
 
-  // Returnera i originalordning (UI kan ha sorterat annorlunda)
-  const enrichedEntries = entries.map((e) => enrichedMap.get(e.id)!);
-
-  // Hämta semesterdagar för perioden
+  // Semesterdagar för perioden. Dagersättningen hör till det år dagen tas
+  // ut — en period över nyår prissätter december- och januaridagar med
+  // respektive års sats, precis som /lon gör per månad.
   const vdays = db
     .select()
     .from(vacationDays)
     .where(and(eq(vacationDays.userId, userId), gte(vacationDays.date, startDate), lte(vacationDays.date, endDate)))
     .all();
 
-  let vacDaysWithPay: { date: string; dailyPay: number; paid: boolean; note: string | null }[] = [];
-  if (vdays.length > 0) {
-    const dailyRate =
-      vacationPayMode === 'separate'
-        ? getVacationDailyRate(userId, user, settings, parseInt(startDate.slice(0, 4)))
-        : 0;
-    // Helgdatum inuti en semesterperiod drar ingen semesterdag och ger ingen
-    // semesterlön — de visas i kalendern men med 0 kr.
-    vacDaysWithPay = vdays.map((v) => {
-      const paid = isPaidVacationDay(v.date);
-      return { date: v.date, dailyPay: paid ? dailyRate : 0, paid, note: v.note ?? null };
-    });
-  }
+  const dailyRateByYear = new Map<number, number>();
+  const vacDaysWithPay = vdays.map((v) => {
+    const paid = isPaidVacationDay(v.date);
+    let dailyPay = 0;
+    if (paid && vacationPayMode === 'separate') {
+      const year = parseInt(v.date.slice(0, 4));
+      if (!dailyRateByYear.has(year)) {
+        dailyRateByYear.set(year, getVacationDailyRate(userId, user, settings, year));
+      }
+      dailyPay = dailyRateByYear.get(year)!;
+    }
+    return { date: v.date, dailyPay, paid, note: v.note ?? null };
+  });
 
-  // Filtrera bort tidinlägg på semesterdagar — semester ersätter ordinarie tid
+  // Filtrera bort tidinlägg på semesterdagar — semester ersätter ordinarie
+  // tid, samma regel som i månadsberäkningen ovan.
   const vacationDates = new Set(vacDaysWithPay.map((v) => v.date));
-  const filteredEntries = enrichedEntries.filter((e) => !vacationDates.has(e.date));
+  const enrichedEntries = entries
+    .filter((e) => !vacationDates.has(e.date))
+    .map((e) => ({
+      ...e,
+      breakPeriods: parseBreakPeriods(e.breakPeriods),
+      pay: payByEntryId.get(e.id) ?? null,
+    }));
 
-  return NextResponse.json({ entries: filteredEntries, vacationDays: vacDaysWithPay });
+  return NextResponse.json({ entries: enrichedEntries, vacationDays: vacDaysWithPay, months });
 }
