@@ -197,7 +197,7 @@ export default function Navigation() {
 
   const badge = (href: string) =>
     countFor(href) > 0 ? (
-      <span className="ml-1 min-w-[1.25rem] px-1.5 py-0.5 rounded-full bg-red-500 text-white text-[10px] font-bold leading-none text-center">
+      <span aria-hidden="true" className="ml-1 min-w-[1.25rem] px-1.5 py-0.5 rounded-full bg-red-500 text-white text-[10px] font-bold leading-none text-center">
         {countFor(href)}
       </span>
     ) : null;
@@ -237,7 +237,13 @@ export default function Navigation() {
             </Link>
             <div className="hidden 2xl:flex items-center gap-0.5 min-w-0 overflow-x-auto scrollbar-none">
               {allItems.map((item) => (
-                <Link key={item.href} href={item.href} className={linkClass(item.href)}>
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  aria-current={pathname === item.href ? 'page' : undefined}
+                  aria-label={countFor(item.href) > 0 ? `${item.label}, ${countFor(item.href)} olästa` : undefined}
+                  className={linkClass(item.href)}
+                >
                   {item.label}
                   {badge(item.href)}
                 </Link>
@@ -256,6 +262,7 @@ export default function Navigation() {
             <ThemeToggle />
             <button
               onClick={hardReload}
+              aria-label="Rensa cache och ladda om"
               title="Rensa cache och ladda om"
               className="text-xs text-slate-400 hover:text-white border border-slate-700 hover:border-slate-500 px-2.5 py-1 rounded-md transition-colors"
             >
@@ -281,8 +288,9 @@ export default function Navigation() {
                   href={item.href}
                   onClick={() => setMenuOpen(false)}
                   aria-label={item.label}
+                  aria-current={pathname === item.href ? 'page' : undefined}
                   title={item.label}
-                  className={`p-1.5 rounded-md transition-colors [&>svg]:h-5 [&>svg]:w-5 ${
+                  className={`p-1.5 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-md transition-colors [&>svg]:h-5 [&>svg]:w-5 ${
                     pathname === item.href
                       ? 'bg-white/15 text-white'
                       : 'text-slate-300 hover:text-white hover:bg-slate-800'
@@ -296,7 +304,8 @@ export default function Navigation() {
               onClick={() => setMenuOpen(false)}
               aria-label={unreadNotices > 0 ? `Notiser, ${unreadNotices} olästa` : 'Notiser'}
               title="Notiser"
-              className={`relative p-1.5 rounded-md transition-colors ${
+              aria-current={pathname === '/notiser' ? 'page' : undefined}
+              className={`relative p-1.5 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-md transition-colors ${
                 pathname === '/notiser'
                   ? 'bg-white/15 text-white'
                   : 'text-slate-300 hover:text-white hover:bg-slate-800'
@@ -315,7 +324,8 @@ export default function Navigation() {
               href="/meddelanden"
               onClick={() => setMenuOpen(false)}
               aria-label={unread > 0 ? `Meddelanden, ${unread} olästa` : 'Meddelanden'}
-              className={`relative p-1.5 rounded-md transition-colors ${
+              aria-current={pathname === '/meddelanden' ? 'page' : undefined}
+              className={`relative p-1.5 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-md transition-colors ${
                 pathname === '/meddelanden'
                   ? 'bg-white/15 text-white'
                   : 'text-slate-300 hover:text-white hover:bg-slate-800'
@@ -347,6 +357,8 @@ export default function Navigation() {
                 key={item.href}
                 href={item.href}
                 onClick={() => setMenuOpen(false)}
+                aria-current={pathname === item.href ? 'page' : undefined}
+                aria-label={countFor(item.href) > 0 ? `${item.label}, ${countFor(item.href)} olästa` : undefined}
                 className={mobileLinkClass(item.href)}
               >
                 {item.icon}

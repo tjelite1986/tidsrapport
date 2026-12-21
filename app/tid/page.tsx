@@ -570,12 +570,12 @@ export default function TidPage() {
             <label className="block text-sm font-medium text-gray-700 mb-1">
               Raster
               <span className="ml-2 inline-flex rounded overflow-hidden border border-gray-200 text-xs align-middle">
-                <button type="button"
+                <button type="button" aria-pressed={autoBreakEnabled}
                   onClick={() => setAutoBreakEnabled(true)}
                   className={`px-2 py-1 transition-colors ${autoBreakEnabled ? 'bg-blue-600 text-white' : 'text-gray-500 hover:bg-gray-50'}`}>
                   Auto
                 </button>
-                <button type="button"
+                <button type="button" aria-pressed={!autoBreakEnabled}
                   onClick={() => setAutoBreakEnabled(false)}
                   className={`px-2 py-1 transition-colors border-l border-gray-200 ${!autoBreakEnabled ? 'bg-blue-600 text-white' : 'text-gray-500 hover:bg-gray-50'}`}>
                   Manuell

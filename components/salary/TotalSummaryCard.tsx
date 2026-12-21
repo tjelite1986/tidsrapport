@@ -171,6 +171,8 @@ export default function TotalSummaryCard({ salary, month, userName, includeVacat
               <span className="text-gray-600 text-sm">Semesterersättning ({salary.settings.vacationPayRate}%)</span>
               {salary.settings.vacationPayMode === 'separate' ? (
                 <button
+                  type="button"
+                  aria-pressed={includeVacation}
                   onClick={onToggleVacation}
                   className={`text-xs px-2 py-0.5 rounded-full border transition-colors ${
                     includeVacation

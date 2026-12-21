@@ -134,8 +134,11 @@ const TimePicker = forwardRef<TimePickerHandle, Props>(function TimePicker(
 
       <button
         type="button"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-label={`${title || 'Tid'}${value ? `: ${value}` : ''}`}
         onClick={handleOpen}
-        className={`text-left ${className || ''}`}
+        className={`text-left min-h-[44px] ${className || ''}`}
       >
         {value || <span className="text-gray-400">{placeholder || '--:--'}</span>}
       </button>
@@ -175,6 +178,8 @@ const TimePicker = forwardRef<TimePickerHandle, Props>(function TimePicker(
               <div className="flex justify-center items-center bg-[#111014] py-10 px-6">
                 <input
                   type="text"
+                  inputMode="numeric"
+                  aria-label={title || 'Tid (HH:MM)'}
                   autoFocus
                   value={textInput}
                   onChange={(e) => setTextInput(e.target.value)}
@@ -274,8 +279,9 @@ const TimePicker = forwardRef<TimePickerHandle, Props>(function TimePicker(
               <button
                 type="button"
                 onClick={() => setMode(mode === 'text' ? 'hour' : 'text')}
-                className="p-2 text-gray-400 hover:text-gray-200 transition-colors"
+                className="p-2 min-h-[44px] min-w-[44px] text-gray-400 hover:text-gray-200 transition-colors"
                 title="Textinmatning"
+                aria-label={mode === 'text' ? 'Urtavla' : 'Textinmatning'}
               >
                 <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <rect x="2" y="6" width="20" height="12" rx="2" strokeWidth="2" />

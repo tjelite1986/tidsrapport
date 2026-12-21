@@ -15,9 +15,11 @@ interface Props {
   required?: boolean;
   className?: string;
   placeholder?: string;
+  /** Accessible name for the trigger, e.g. 'Datum' or 'Startdatum'. */
+  ariaLabel?: string;
 }
 
-export default function DatePicker({ value, onChange, required, className, placeholder }: Props) {
+export default function DatePicker({ value, onChange, required, className, placeholder, ariaLabel }: Props) {
   const [open, setOpen] = useState(false);
   const [navYear, setNavYear] = useState(() => value ? parseInt(value.slice(0, 4)) : new Date().getFullYear());
   const [navMonth, setNavMonth] = useState(() => value ? parseInt(value.slice(5, 7)) - 1 : new Date().getMonth());
@@ -130,6 +132,9 @@ export default function DatePicker({ value, onChange, required, className, place
       <button
         ref={triggerRef}
         type="button"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-label={`${ariaLabel || 'Datum'}${value ? `: ${value}` : ''}`}
         onClick={handleOpen}
         className={`text-left min-h-[44px] ${className || ''}`}
       >
@@ -146,6 +151,7 @@ export default function DatePicker({ value, onChange, required, className, place
           <div className="flex items-center justify-between mb-2">
             <button
               type="button"
+              aria-label="Föregående månad"
               onClick={prevMonth}
               className="w-11 h-11 flex items-center justify-center rounded hover:bg-gray-100 text-gray-600 text-lg font-bold"
             >
@@ -156,6 +162,7 @@ export default function DatePicker({ value, onChange, required, className, place
             </span>
             <button
               type="button"
+              aria-label="Nästa månad"
               onClick={nextMonth}
               className="w-11 h-11 flex items-center justify-center rounded hover:bg-gray-100 text-gray-600 text-lg font-bold"
             >
@@ -184,6 +191,9 @@ export default function DatePicker({ value, onChange, required, className, place
                 <button
                   key={d}
                   type="button"
+                  aria-label={`${dayNum} ${MONTH_NAMES[navMonth]} ${navYear}${isToday ? ', idag' : ''}`}
+                  aria-pressed={isSelected}
+                  aria-current={isToday ? 'date' : undefined}
                   onClick={() => selectDate(d)}
                   className={`text-sm min-h-[44px] min-w-[44px] rounded text-center transition-colors ${
                     isSelected
