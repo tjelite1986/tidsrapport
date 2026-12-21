@@ -8,7 +8,7 @@ import { calculateWorkHours, calculateAutoBreak } from '@/lib/calculations';
 import { parseBreakPeriods, serializeBreakPeriods, sumBreakMinutes } from '@/lib/types/break-periods';
 import { BreakRule } from '@/lib/calculations';
 import { parseRateOverride } from '@/lib/calculations/contracts';
-import { isValidDateString } from '@/lib/dates';
+import { validateEntryInput } from '@/lib/time-entries/validate-input';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,35 +16,6 @@ function getUserBreakRules(userId: number): BreakRule[] | undefined {
   const s = db.select({ autoBreakRules: userSettings.autoBreakRules }).from(userSettings).where(eq(userSettings.userId, userId)).get();
   if (!s?.autoBreakRules) return undefined;
   try { return JSON.parse(s.autoBreakRules); } catch { return undefined; }
-}
-
-const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
-const ENTRY_TYPES = new Set(['work', 'sick', 'vab']);
-const OVERTIME_TYPES = new Set(['none', 'mertid', 'enkel', 'kvalificerad']);
-
-function isValidTime(value: unknown): value is string {
-  return typeof value === 'string' && TIME_RE.test(value);
-}
-
-// Validate the fields shared by POST and PUT; returns an error message or null.
-function validateEntryInput(body: any, { requireDate }: { requireDate: boolean }): string | null {
-  const { date, hours, startTime, endTime, entryType, overtimeType } = body;
-  if (requireDate ? !isValidDateString(date) : date !== undefined && !isValidDateString(date)) {
-    return 'Ogiltigt datum (YYYY-MM-DD krävs)';
-  }
-  if (startTime != null && startTime !== '' && !isValidTime(startTime)) return 'Ogiltig starttid (HH:MM)';
-  if (endTime != null && endTime !== '' && !isValidTime(endTime)) return 'Ogiltig sluttid (HH:MM)';
-  if (hours !== undefined && hours !== null && hours !== '' && !Number.isFinite(parseFloat(hours))) {
-    return 'Ogiltigt antal timmar';
-  }
-  if (entryType !== undefined && !ENTRY_TYPES.has(entryType)) return 'Ogiltig posttyp';
-  if (overtimeType !== undefined && !OVERTIME_TYPES.has(overtimeType)) return 'Ogiltig övertidstyp';
-  try {
-    parseRateOverride(body.hourlyRateOverride);
-  } catch {
-    return 'Invalid hourly rate for the shift (expected a number above 0, at most 2000)';
-  }
-  return null;
 }
 
 function userOwnsProject(userId: number, projectId: number): boolean {
@@ -105,7 +76,8 @@ export async function POST(req: NextRequest) {
   const session = await getServerSession(authOptions);
   if (!session) return NextResponse.json({ error: 'Ej inloggad' }, { status: 401 });
 
-  const body = await req.json();
+  const body = await req.json().catch(() => null);
+  if (!body) return NextResponse.json({ error: 'Ogiltig förfrågan' }, { status: 400 });
   const { projectId, date, hours, startTime, endTime, breakMinutes, breakPeriods: breakPeriodsRaw, entryType, overtimeType, description, taskSegments } = body;
 
   if (!projectId || !date) {
@@ -175,7 +147,8 @@ export async function PUT(req: NextRequest) {
   const session = await getServerSession(authOptions);
   if (!session) return NextResponse.json({ error: 'Ej inloggad' }, { status: 401 });
 
-  const body = await req.json();
+  const body = await req.json().catch(() => null);
+  if (!body) return NextResponse.json({ error: 'Ogiltig förfrågan' }, { status: 400 });
   const { id, projectId, date, hours, startTime, endTime, breakMinutes, breakPeriods: breakPeriodsRaw, entryType, overtimeType, description, taskSegments } = body;
 
   if (!id) return NextResponse.json({ error: 'ID krävs' }, { status: 400 });
@@ -210,6 +183,12 @@ export async function PUT(req: NextRequest) {
 
   if (startTime && endTime) {
     calculatedHours = calculateWorkHours(startTime, endTime, actualBreak);
+  }
+
+  // Both times supplied but the break eats the whole shift (or it runs past
+  // 24h): reject rather than store new times with the old hours.
+  if (startTime && endTime && (!Number.isFinite(calculatedHours) || calculatedHours <= 0 || calculatedHours > 24)) {
+    return NextResponse.json({ error: 'Timmar måste vara större än 0 (max 24)' }, { status: 400 });
   }
 
   const updateData: any = {};
