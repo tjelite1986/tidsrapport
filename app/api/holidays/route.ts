@@ -12,7 +12,8 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const yearParam = searchParams.get('year');
   const year = yearParam ? parseInt(yearParam) : new Date().getFullYear();
-  if (isNaN(year)) {
+  // Bounded: getHolidays caches per year, so unbounded years grow the cache.
+  if (!Number.isInteger(year) || year < 2000 || year > 2100) {
     return NextResponse.json({ error: 'Ogiltigt år' }, { status: 400 });
   }
 

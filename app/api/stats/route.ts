@@ -17,6 +17,9 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const yearParam = searchParams.get('year') || String(new Date().getFullYear());
   const allTime = yearParam === 'all';
+  if (!allTime && !/^\d{4}$/.test(yearParam)) {
+    return NextResponse.json({ error: 'Ogiltigt år' }, { status: 400 });
+  }
   const year = allTime ? String(new Date().getFullYear()) : yearParam;
   const userId = parseInt(session.user.id);
 

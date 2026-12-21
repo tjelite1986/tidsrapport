@@ -40,3 +40,15 @@ export function addDaysToDateString(date: string, days: number): string {
   const d = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + days));
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
 }
+
+const MONTH_RE = /^(\d{4})-(\d{2})$/;
+
+/** True only for a real 'YYYY-MM' month (01-12) in a plausible year range. */
+export function isValidMonthString(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const match = MONTH_RE.exec(value);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  return year >= 2000 && year <= 2100 && month >= 1 && month <= 12;
+}

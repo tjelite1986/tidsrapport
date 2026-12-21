@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addDaysToDateString, isValidDateString, toLocalDateString } from './dates';
+import { addDaysToDateString, isValidDateString, isValidMonthString, toLocalDateString } from './dates';
 
 describe('isValidDateString', () => {
   it('accepts real calendar dates, including leap day', () => {
@@ -48,5 +48,18 @@ describe('addDaysToDateString', () => {
 
   it('throws on a malformed date', () => {
     expect(() => addDaysToDateString('21/12/2026', 1)).toThrow(RangeError);
+  });
+});
+
+describe('isValidMonthString', () => {
+  it('accepts real months and rejects month 00/13 and other shapes', () => {
+    expect(isValidMonthString('2026-12')).toBe(true);
+    expect(isValidMonthString('2026-01')).toBe(true);
+    // '2026-99' used to make the payslip document compute ~99 months.
+    expect(isValidMonthString('2026-99')).toBe(false);
+    expect(isValidMonthString('2026-00')).toBe(false);
+    expect(isValidMonthString('2026-13')).toBe(false);
+    expect(isValidMonthString('2026-12-01')).toBe(false);
+    expect(isValidMonthString(null)).toBe(false);
   });
 });

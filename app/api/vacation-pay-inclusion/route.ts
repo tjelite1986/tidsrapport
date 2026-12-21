@@ -4,6 +4,7 @@ import { authOptions } from '@/lib/auth';
 import { db, sqlite } from '@/lib/db';
 import { vacationPayInclusions } from '@/lib/db/schema';
 import { eq, and } from 'drizzle-orm';
+import { isValidMonthString } from '@/lib/dates';
 
 export const dynamic = 'force-dynamic';
 
@@ -13,7 +14,7 @@ export async function GET(req: NextRequest) {
 
   const { searchParams } = new URL(req.url);
   const month = searchParams.get('month'); // YYYY-MM (arbetsperiod)
-  if (!month) return NextResponse.json({ error: 'month krävs' }, { status: 400 });
+  if (!isValidMonthString(month)) return NextResponse.json({ error: 'month måste vara YYYY-MM' }, { status: 400 });
 
   const userId = parseInt(session.user.id);
 
@@ -34,10 +35,10 @@ export async function POST(req: NextRequest) {
   if (!session) return NextResponse.json({ error: 'Ej inloggad' }, { status: 401 });
 
   const userId = parseInt(session.user.id);
-  const body = await req.json();
-  const { month, includeInSalary } = body;
+  const body = await req.json().catch(() => null);
+  const { month, includeInSalary } = body ?? {};
 
-  if (!month || typeof includeInSalary !== 'boolean') {
+  if (!isValidMonthString(month) || typeof includeInSalary !== 'boolean') {
     return NextResponse.json({ error: 'month och includeInSalary krävs' }, { status: 400 });
   }
 
