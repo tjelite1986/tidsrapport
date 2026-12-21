@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { sqlite } from '@/lib/db';
+import { validateScheduleInput } from '@/lib/schedule/validate';
 
 export const dynamic = 'force-dynamic';
 
@@ -72,29 +73,11 @@ export async function PUT(req: NextRequest) {
   if (!session) return NextResponse.json({ error: 'Ej inloggad' }, { status: 401 });
 
   const userId = parseInt(session.user.id);
-  const body = await req.json();
-
-  const schedules: any[][] = [
-    body.scheduleA || [],
-    body.scheduleB || [],
-    body.scheduleC || [],
-    body.scheduleD || [],
-  ];
-  const referenceDate: string | null = body.referenceDate || null;
-  const weekCount: number = body.weekCount === 4 ? 4 : 2;
-
-  const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
-  for (const week of schedules) {
-    for (const s of week) {
-      if (!s.startTime && !s.endTime) continue;
-      if (!Number.isInteger(s.dayOfWeek) || s.dayOfWeek < 0 || s.dayOfWeek > 6) {
-        return NextResponse.json({ error: 'Ogiltig veckodag i schemat' }, { status: 400 });
-      }
-      if (!TIME_RE.test(s.startTime) || !TIME_RE.test(s.endTime)) {
-        return NextResponse.json({ error: 'Ogiltig tid i schemat (HH:MM)' }, { status: 400 });
-      }
-    }
+  const input = validateScheduleInput(await req.json().catch(() => null));
+  if (typeof input === 'string') {
+    return NextResponse.json({ error: input }, { status: 400 });
   }
+  const { schedules, referenceDate, weekCount } = input;
 
   const insertStmt = sqlite.prepare(
     'INSERT INTO weekly_schedule (user_id, day_of_week, start_time, end_time, break_minutes, week_type) VALUES (?, ?, ?, ?, ?, ?)'
