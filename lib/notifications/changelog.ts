@@ -8,6 +8,13 @@ export type AppUpdate = { id: string; date: string; title: string; body: string 
 
 export const APP_UPDATES: AppUpdate[] = [
   {
+    id: '2026-12-21-one-pay-calculation',
+    date: '2026-12-21',
+    title: 'Samma lön överallt',
+    body:
+      'Kalendern, statistiken och semesterpotten räknar nu lön på exakt samma sätt som Lön-sidan. Har du fast månadslön eller skattetabell kan beloppen i kalendern därför ändras och stämma med lönebeskedet, och en sjukperiod över ett månadsskifte får inte längre en extra karensdag i potten eller statistiken. Lönen på Lön-sidan är oförändrad.',
+  },
+  {
     id: '2026-12-21-login-security',
     date: '2026-12-21',
     title: 'Logga in en gång till',
