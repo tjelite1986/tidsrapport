@@ -33,6 +33,11 @@ describe('report CSV', () => {
     expect(csvField('Kassa')).toBe('Kassa');
   });
 
+  it('rounds hours to two decimals instead of writing the raw float', () => {
+    const row = buildReportCsv([{ ...base, hours: 7.833333333333333 }]).split('\n')[1];
+    expect(row).toContain(',7.83,');
+  });
+
   it('labels entry types', () => {
     expect([entryTypeLabel('sick'), entryTypeLabel('vab'), entryTypeLabel('work')]).toEqual(['Sjuk', 'VAB', 'Arb']);
   });

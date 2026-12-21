@@ -18,7 +18,6 @@ Demo-databasen återställs automatiskt varje natt kl 03:00.
 ## Funktioner
 
 - **Tidsregistrering** — Stämpla in/ut med start- och sluttid, rast och projektval
-- **Löpande tidtagning** — Realtidstimer som sparas i webbläsaren
 - **Löneuträkning** — Automatisk beräkning av bruttolön, OB, övertid och skatt per månad
 - **Skattetabeller** — Stöd för kommunal skattetabell (tabell 29–42) eller fast procentsats
 - **Semesterersättning** — Spårning av intjänandeår, semesterpott och uttag med dagersättning
@@ -183,7 +182,7 @@ Stöd för `linux/amd64` och `linux/arm64` (t.ex. Raspberry Pi).
 
 Använd den medföljande `docker-compose.traefik.yml` istället för standard `docker-compose.yml`.
 
-Se [docs/traefik-setup.md](docs/traefik-setup.md) för en komplett guide om hur du sätter upp Traefik med TLS-certifikat (Let's Encrypt / Cloudflare DNS-challenge), skapar `acme.json` och konfigurerar `traefik.yml`.
+Förutsätter en Traefik-uppsättning med TLS-certifikat (Let's Encrypt / Cloudflare DNS-challenge), `acme.json` och en `traefik.yml` — se Traefiks dokumentation för den delen.
 
 ### Snabbstart (förutsätter att Traefik redan körs)
 

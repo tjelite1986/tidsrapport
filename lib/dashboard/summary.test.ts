@@ -92,6 +92,7 @@ describe('misc', () => {
   it('labels days and durations', () => {
     expect(dayLabel('2026-11-18', now)).toBe('idag');
     expect(formatDuration(90)).toBe('1 h 30 min');
+    expect(formatDuration(119.6)).toBe('2 h');
     expect(formatDuration(50 * 60)).toBe('2 dagar');
   });
 });

@@ -51,8 +51,9 @@ export function monthKey(now: Date): string {
 
 export function formatDuration(minutes: number): string {
   if (minutes >= 48 * 60) return `${Math.round(minutes / (24 * 60))} dagar`;
-  const h = Math.floor(minutes / 60);
-  const m = Math.round(minutes % 60);
+  const total = Math.round(minutes); // round once, or 119.6 min reads "1 h 60 min"
+  const h = Math.floor(total / 60);
+  const m = total % 60;
   if (h === 0) return `${m} min`;
   return m === 0 ? `${h} h` : `${h} h ${m} min`;
 }

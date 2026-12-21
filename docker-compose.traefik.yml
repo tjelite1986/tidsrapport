@@ -11,6 +11,8 @@ services:
       - NEXTAUTH_SECRET=${NEXTAUTH_SECRET}
       - NEXTAUTH_URL=https://${DOMAIN}
       # Calendar subscription links: unset/empty = nobody, ids = only those, * = everyone (see README)
+      # Server-side 'today' (vacation pot, schedule sync) follows Swedish time
+      - TZ=${TZ:-Europe/Stockholm}
       - CALENDAR_LINK_USER_IDS=${CALENDAR_LINK_USER_IDS:-}
       # Public origin the calendar feed is served from (Calendar Connect); empty = links disabled
       - CALENDAR_FEED_ORIGIN=${CALENDAR_FEED_ORIGIN:-}

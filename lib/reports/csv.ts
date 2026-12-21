@@ -45,7 +45,7 @@ export function buildReportCsv(entries: ReportCsvEntry[]) {
       e.startTime || '',
       e.endTime || '',
       e.breakMinutes || 0,
-      e.hours,
+      Math.round(e.hours * 100) / 100,
       e.entryType,
       OVERTIME_LABELS[e.overtimeType] || '-',
       csvField(e.description),
