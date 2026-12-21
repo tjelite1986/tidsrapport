@@ -8,6 +8,13 @@ export type AppUpdate = { id: string; date: string; title: string; body: string 
 
 export const APP_UPDATES: AppUpdate[] = [
   {
+    id: '2026-12-21-login-security',
+    date: '2026-12-21',
+    title: 'Logga in en gång till',
+    body:
+      'Inloggningen har blivit säkrare: byts ditt lösenord loggas andra enheter ut direkt, och ett borttaget eller nedgraderat konto tappar åtkomsten med en gång. Därför behöver du logga in en extra gång efter uppdateringen. E-postadressen är inte längre skiftlägeskänslig, så Anna@Exempel.se och anna@exempel.se är samma konto.',
+  },
+  {
     id: '2026-12-11-calendar-subscription',
     date: '2026-12-11',
     title: 'Dina pass i kalenderappen',
