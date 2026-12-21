@@ -26,6 +26,13 @@ describe('report CSV', () => {
     expect(csvField(null)).toBe('');
   });
 
+  it('neutralises spreadsheet formulas in text fields', () => {
+    expect(csvField('=HYPERLINK("http://evil")')).toBe(`"'=HYPERLINK(""http://evil"")"`);
+    expect(csvField('+2+2')).toBe("'+2+2");
+    expect(csvField('@SUM(A1:A9)')).toBe("'@SUM(A1:A9)");
+    expect(csvField('Kassa')).toBe('Kassa');
+  });
+
   it('labels entry types', () => {
     expect([entryTypeLabel('sick'), entryTypeLabel('vab'), entryTypeLabel('work')]).toEqual(['Sjuk', 'VAB', 'Arb']);
   });

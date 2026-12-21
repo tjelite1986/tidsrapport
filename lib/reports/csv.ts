@@ -25,7 +25,10 @@ export function entryTypeLabel(entryType: string) {
 }
 
 export function csvField(value: string | number | null | undefined): string {
-  const s = String(value ?? '');
+  let s = String(value ?? '');
+  // Neutralise spreadsheet formulas: a description starting with =, +, - or @
+  // would otherwise execute when the export is opened in Excel/Sheets.
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
   // Quote + escape embedded quotes/commas/newlines per RFC 4180
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
