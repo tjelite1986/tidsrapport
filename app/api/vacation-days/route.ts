@@ -6,6 +6,7 @@ import { vacationDays, userSettings, users } from '@/lib/db/schema';
 import { getVacationDailyRate, getManualVacationDailyRate } from '@/lib/vacation-rate';
 import { eq, and } from 'drizzle-orm';
 import { isPaidVacationDay, countPaidVacationDays } from '@/lib/calculations';
+import { isValidDateString } from '@/lib/dates';
 
 export const dynamic = 'force-dynamic';
 
@@ -68,7 +69,7 @@ export async function POST(req: NextRequest) {
   const date: string = body.date;
   const note: string | null = body.note || null;
 
-  if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+  if (!isValidDateString(date)) {
     return NextResponse.json({ error: 'Ogiltigt datum' }, { status: 400 });
   }
 

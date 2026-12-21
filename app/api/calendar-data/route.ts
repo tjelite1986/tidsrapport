@@ -10,6 +10,7 @@ import type { SickDayContext } from '@/lib/calculations';
 import { getVacationDailyRate } from '@/lib/vacation-rate';
 import { resolveHourlyRate } from '@/lib/calculations/contracts';
 import { parseBreakPeriods } from '@/lib/types/break-periods';
+import { addDaysToDateString, isValidDateString } from '@/lib/dates';
 
 export const dynamic = 'force-dynamic';
 
@@ -22,8 +23,8 @@ export async function GET(req: NextRequest) {
   const endDate = searchParams.get('endDate');
   const userId = parseInt(session.user.id);
 
-  if (!startDate || !endDate) {
-    return NextResponse.json({ error: 'startDate och endDate krävs' }, { status: 400 });
+  if (!isValidDateString(startDate) || !isValidDateString(endDate)) {
+    return NextResponse.json({ error: 'startDate och endDate krävs (YYYY-MM-DD)' }, { status: 400 });
   }
 
   const user = db.select().from(users).where(eq(users.id, userId)).get();
@@ -79,10 +80,8 @@ export async function GET(req: NextRequest) {
     .where(
       and(
         eq(timeEntries.userId, userId),
-        gte(timeEntries.date, new Date(new Date(startDate).getTime() - 30 * 24 * 60 * 60 * 1000)
-          .toISOString().slice(0, 10)),
-        lte(timeEntries.date, new Date(new Date(startDate).getTime() - 24 * 60 * 60 * 1000)
-          .toISOString().slice(0, 10))
+        gte(timeEntries.date, addDaysToDateString(startDate, -30)),
+        lte(timeEntries.date, addDaysToDateString(startDate, -1))
       )
     )
     .all();

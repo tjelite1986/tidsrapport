@@ -1,6 +1,7 @@
 import { sqlite } from '@/lib/db';
 import { addColumnsIfMissing } from '@/lib/db/add-columns';
 import { RECURRENCES, occurrencesInRange, type Recurrence } from './recurrence';
+import { isValidDateString } from '@/lib/dates';
 
 // Personal calendar events (migration v22): meetings and other appointments a
 // user puts in the calendar next to their shifts. They never affect pay. The
@@ -66,7 +67,6 @@ function readExcludedDates(raw: string | null): string[] {
   }
 }
 
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 /** Validates a request body. Returns the cleaned input or an error message. */
@@ -84,13 +84,13 @@ export function parseEventInput(body: unknown): CalendarEventInput | string {
   if (!title) return 'Title is required';
   if (title.length > MAX_TITLE_LENGTH) return `Title exceeds ${MAX_TITLE_LENGTH} characters`;
   if (note && note.length > MAX_NOTE_LENGTH) return `Note exceeds ${MAX_NOTE_LENGTH} characters`;
-  if (!DATE_RE.test(date)) return 'Invalid date';
+  if (!isValidDateString(date)) return 'Invalid date';
   if (startTime && !TIME_RE.test(startTime)) return 'Invalid start time';
   if (endTime && !TIME_RE.test(endTime)) return 'Invalid end time';
   if (endTime && !startTime) return 'End time requires a start time';
   if (startTime && endTime && endTime <= startTime) return 'End time must be after start time';
   if (!RECURRENCES.includes(recurrence)) return 'Invalid recurrence';
-  if (recurrenceUntil && !DATE_RE.test(recurrenceUntil)) return 'Invalid recurrence end date';
+  if (recurrenceUntil && !isValidDateString(recurrenceUntil)) return 'Invalid recurrence end date';
   if (recurrenceUntil && recurrenceUntil < date) return 'Recurrence end date is before the first date';
 
   return { date, startTime, endTime, title, note, recurrence, recurrenceUntil };

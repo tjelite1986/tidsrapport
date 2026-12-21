@@ -9,10 +9,9 @@ import {
   parseEventInput,
   updateEvent,
 } from '@/lib/calendar-events/store';
+import { isValidDateString } from '@/lib/dates';
 
 export const dynamic = 'force-dynamic';
-
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 // GET ?startDate=&endDate=        → { events }, recurring series expanded per occurrence
 // PUT                             → edits the whole series
@@ -26,7 +25,7 @@ export async function GET(req: NextRequest) {
   const params = req.nextUrl.searchParams;
   const startDate = params.get('startDate') ?? '';
   const endDate = params.get('endDate') ?? '';
-  if (!DATE_RE.test(startDate) || !DATE_RE.test(endDate)) {
+  if (!isValidDateString(startDate) || !isValidDateString(endDate)) {
     return NextResponse.json({ error: 'startDate and endDate are required' }, { status: 400 });
   }
 
@@ -69,7 +68,7 @@ export async function DELETE(req: NextRequest) {
   const params = req.nextUrl.searchParams;
   const id = Number(params.get('id'));
   const occurrence = params.get('occurrence');
-  if (occurrence !== null && !DATE_RE.test(occurrence)) {
+  if (occurrence !== null && !isValidDateString(occurrence)) {
     return NextResponse.json({ error: 'Invalid occurrence date' }, { status: 400 });
   }
   const removed = Number.isInteger(id) && (occurrence ? excludeOccurrence(me, id, occurrence) : deleteEvent(me, id));

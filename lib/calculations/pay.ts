@@ -3,6 +3,7 @@ import { resolveHourlyRate } from './contracts';
 import { calculateWorkHours } from './time-utils';
 import { lookupMonthlyTax } from '../tax-tables/tax-lookup';
 import { advanceSickChain, type SickDayContext } from './sick-chain';
+import { toLocalDateString } from '../dates';
 
 export type { SickDayContext };
 
@@ -125,7 +126,7 @@ export function calculateMonthlyPay(
   // (om inga entries finns, fall tillbaka på dagens datum)
   const displayDate = entries.length > 0
     ? [...entries].sort((a, b) => a.date.localeCompare(b.date))[0].date
-    : new Date().toISOString().slice(0, 10);
+    : toLocalDateString();
   const hourlyRate = getEntryHourlyRate(displayDate);
 
   const days: DayPayDetail[] = [];

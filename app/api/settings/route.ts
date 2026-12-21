@@ -4,6 +4,7 @@ import { authOptions } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { userSettings } from '@/lib/db/schema';
 import { setManualVacationDailyRate } from '@/lib/vacation-rate';
+import { isValidDateString } from '@/lib/dates';
 import { eq } from 'drizzle-orm';
 
 export const dynamic = 'force-dynamic';
@@ -110,10 +111,9 @@ export async function PUT(req: NextRequest) {
     if (!Array.isArray(parsed)) {
       return NextResponse.json({ error: 'hourlyRateHistory must be an array' }, { status: 400 });
     }
-    const dateRe = /^\d{4}-\d{2}-\d{2}$/;
     const clean: { effectiveFrom: string; hourlyRate: number; note?: string }[] = [];
     for (const row of parsed as any[]) {
-      if (!row || !dateRe.test(row.effectiveFrom) || typeof row.hourlyRate !== 'number' || row.hourlyRate < 0 || row.hourlyRate > 100000) {
+      if (!row || !isValidDateString(row.effectiveFrom) || typeof row.hourlyRate !== 'number' || row.hourlyRate < 0 || row.hourlyRate > 100000) {
         return NextResponse.json({ error: 'Invalid hourlyRateHistory row' }, { status: 400 });
       }
       clean.push({

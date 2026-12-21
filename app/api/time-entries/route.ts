@@ -8,6 +8,7 @@ import { calculateWorkHours, calculateAutoBreak } from '@/lib/calculations';
 import { parseBreakPeriods, serializeBreakPeriods, sumBreakMinutes } from '@/lib/types/break-periods';
 import { BreakRule } from '@/lib/calculations';
 import { parseRateOverride } from '@/lib/calculations/contracts';
+import { isValidDateString } from '@/lib/dates';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,14 +18,9 @@ function getUserBreakRules(userId: number): BreakRule[] | undefined {
   try { return JSON.parse(s.autoBreakRules); } catch { return undefined; }
 }
 
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const ENTRY_TYPES = new Set(['work', 'sick', 'vab']);
 const OVERTIME_TYPES = new Set(['none', 'mertid', 'enkel', 'kvalificerad']);
-
-function isValidDate(value: unknown): value is string {
-  return typeof value === 'string' && DATE_RE.test(value) && !isNaN(new Date(value + 'T12:00:00').getTime());
-}
 
 function isValidTime(value: unknown): value is string {
   return typeof value === 'string' && TIME_RE.test(value);
@@ -33,7 +29,7 @@ function isValidTime(value: unknown): value is string {
 // Validate the fields shared by POST and PUT; returns an error message or null.
 function validateEntryInput(body: any, { requireDate }: { requireDate: boolean }): string | null {
   const { date, hours, startTime, endTime, entryType, overtimeType } = body;
-  if (requireDate ? !isValidDate(date) : date !== undefined && !isValidDate(date)) {
+  if (requireDate ? !isValidDateString(date) : date !== undefined && !isValidDateString(date)) {
     return 'Ogiltigt datum (YYYY-MM-DD krävs)';
   }
   if (startTime != null && startTime !== '' && !isValidTime(startTime)) return 'Ogiltig starttid (HH:MM)';
