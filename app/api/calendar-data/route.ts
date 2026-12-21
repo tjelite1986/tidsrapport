@@ -4,7 +4,7 @@ import { authOptions } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { timeEntries, projects, userSettings, users, vacationDays } from '@/lib/db/schema';
 import { eq, and, gte, lte } from 'drizzle-orm';
-import { allocateEntryPay, isPaidVacationDay } from '@/lib/calculations';
+import { allocateEntryPay, calendarMonthSummary, isPaidVacationDay } from '@/lib/calculations';
 import { computeMonthlySalary } from '@/lib/salary/monthly';
 import { getVacationDailyRate } from '@/lib/vacation-rate';
 import { parseBreakPeriods } from '@/lib/types/break-periods';
@@ -105,25 +105,10 @@ export async function GET(req: NextRequest) {
       for (const [entryId, pay] of allocateEntryPay(salary, salary.settings)) {
         payByEntryId.set(entryId, pay);
       }
-      months.push({
-        month,
-        basePay: salary.basePay,
-        totalOB: salary.totalOB,
-        totalOvertimePay: salary.totalOvertimePay,
-        sickPay: salary.sickPay,
-        grossBeforeVacation: salary.grossBeforeVacation,
-        vacationPay: salary.vacationPay,
-        vacationPayPaid: salary.vacationPayPaid,
-        vacationDaysPay: salary.vacationDaysPay,
-        vacationDaysCount: salary.vacationDaysCount,
-        grossPay: salary.grossPay,
-        tax: salary.tax,
-        netPay: salary.netPay,
-        karensHours: salary.karensHours,
-        sickDays: salary.sickDays,
-        workHours: salary.workHours,
-        totalHours: salary.totalHours,
-      });
+      // Month summary incl. the tax split (entryTax/vacationDaysTax) and
+      // vacationPayPaid, so the calendar can show semesterersättning as
+      // a separate row inside the gross total without double-counting.
+      months.push({ month, ...calendarMonthSummary(salary) });
     }
   }
 

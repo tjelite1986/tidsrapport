@@ -316,6 +316,76 @@ describe('allocateEntryPay equivalence with the monthly result', () => {
     expect(summary.entryTax + summary.vacationDaysTax).toBeCloseTo(summary.tax, 9);
   });
 
+  it('M1: OB and a sick period over the month boundary still reconcile exactly', () => {
+    const settings: PaySettings = {
+      ...hourly,
+      vacationPayMode: 'separate',
+      vacationDaysPay: 4000,
+      vacationDaysCount: 3,
+    };
+    const entries = [
+      e('2026-07-01', {
+        startTime: '12:00', endTime: '21:00', hours: 8.5,
+        breakMinutes: 30, breakPeriods: [{ start: '16:00', end: '16:30' }],
+      }),
+      e('2026-07-02', { entryType: 'sick' }),
+      e('2026-07-03', { entryType: 'sick' }),
+    ];
+    const r = calculateMonthPay({ entries, prevSickDates: ['2026-06-30'], settings });
+    expect(r.karensHours).toBe(0);
+    expect(r.totalOB).toBeGreaterThan(0);
+    const alloc = [...allocateEntryPay(r, settings).values()];
+    const split = splitMonthTax(r);
+    expect(sum(alloc.map((a) => a.grossPay))).toBeCloseTo(r.grossBeforeVacation, 9);
+    expect(sum(alloc.map((a) => a.tax))).toBeCloseTo(split.entryTax, 9);
+    expect(sum(alloc.map((a) => a.netPay)) + split.vacationDaysNet).toBeCloseTo(r.netPay, 9);
+    // Rounded to öre for display, the parts still sum to the month total.
+    const ore = (n: number) => Math.round(n * 100);
+    expect(ore(sum(alloc.map((a) => a.netPay))) + ore(split.vacationDaysNet))
+      .toBeGreaterThanOrEqual(ore(r.netPay) - 1);
+    expect(ore(sum(alloc.map((a) => a.netPay))) + ore(split.vacationDaysNet))
+      .toBeLessThanOrEqual(ore(r.netPay) + 1);
+  });
+
+  it('M1: a month with vacation pay but no entries puts all tax on the vacation pay', () => {
+    const settings: PaySettings = {
+      ...hourly,
+      workplaceType: 'none',
+      hourlyRate: 100,
+      vacationPayMode: 'separate',
+      vacationDaysPay: 10000,
+      vacationDaysCount: 8,
+    };
+    const r = calculateMonthPay({ entries: [], settings });
+    expect(r.grossPay).toBe(10000);
+    expect(r.tax).toBe(3000);
+    expect(allocateEntryPay(r, settings).size).toBe(0);
+    const split = splitMonthTax(r);
+    expect(split.entryTax).toBeCloseTo(0, 9);
+    expect(split.vacationDaysTax).toBeCloseTo(3000, 9);
+    expect(split.vacationDaysNet).toBeCloseTo(r.netPay, 9);
+  });
+
+  it('C2 known limitation: fixed_plus without work entries loads the salary on the single entry', () => {
+    const settings: PaySettings = {
+      workplaceType: 'none',
+      contractLevel: '3plus',
+      taxRate: 30,
+      vacationPayRate: 12,
+      vacationPayMode: 'separate',
+      salaryMode: 'fixed_plus',
+      fixedMonthlySalary: 32000,
+      workingHoursPerMonth: 160,
+    };
+    const entries = [e('2026-07-01', { entryType: 'sick' })];
+    const r = calculateMonthPay({ entries, settings });
+    const [a] = [...allocateEntryPay(r, settings).values()];
+    // Documented limitation, not a formula: month totals are the /lon
+    // amounts, but the lone entry carries the whole fixed salary.
+    expect(a.basePay).toBeCloseTo(32000, 9);
+    expect(r.grossPay).toBeCloseTo(32000, 9);
+  });
+
   it('separate mode with inclusion: paid vacation share is in entry net', () => {
     const settings: PaySettings = {
       ...hourly,

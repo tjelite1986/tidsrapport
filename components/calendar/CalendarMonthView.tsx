@@ -64,6 +64,12 @@ interface Props {
    * not provided.
    */
   monthGrossPay?: number | null;
+  /**
+   * Paid semesterersättning included in monthGrossPay (calendar-data
+   * `months[].vacationPayPaid`). Shown as a separate "varav" row so the
+   * ~12% inside the gross total is visible without double-counting it.
+   */
+  monthVacationPayPaid?: number | null;
 }
 
 const dayHeaders = ['Mån', 'Tis', 'Ons', 'Tor', 'Fre', 'Lör', 'Sön'];
@@ -75,7 +81,7 @@ function formatCurrency(amount: number) {
 
 export default function CalendarMonthView({
   year, month, entries, vacationDays = [], events = [], onEventClick, onDayClick, onEntryClick, onPrev, onNext,
-  scheduleA, scheduleB, scheduleC, scheduleD, referenceDate, weekCount, highlightDate, monthGrossPay,
+  scheduleA, scheduleB, scheduleC, scheduleD, referenceDate, weekCount, highlightDate, monthGrossPay, monthVacationPayPaid,
 }: Props) {
   const now = new Date();
   const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
@@ -277,6 +283,11 @@ export default function CalendarMonthView({
         <span>Totalt: <strong className="text-blue-600">{totalHours.toFixed(2)}h</strong></span>
         <span>{entries.length} registreringar</span>
         {totalPay > 0 && <span>Brutto: <strong className="text-green-600">{formatCurrency(totalPay)}</strong></span>}
+        {(monthVacationPayPaid ?? 0) > 0 && (
+          <span className="w-full text-xs text-gray-500">
+            varav semesterersättning: {formatCurrency(monthVacationPayPaid!)} (ingår i bruttobeloppet)
+          </span>
+        )}
       </div>
     </div>
   );

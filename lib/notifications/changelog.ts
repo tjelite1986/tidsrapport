@@ -8,6 +8,13 @@ export type AppUpdate = { id: string; date: string; title: string; body: string 
 
 export const APP_UPDATES: AppUpdate[] = [
   {
+    id: '2026-12-21-payroll-correction-r1',
+    date: '2026-12-21',
+    title: 'Rätt skatt på passen i kalendern',
+    body:
+      'I semestermånader kunde ett arbetspass i kalendern visa för hög skatt, ibland till och med negativ netto, eftersom skatten på semesterlönen fördelades över passen. Nu ligger den skatten kvar på semesterlönen och varje pass visar bara sin egen skatt. Månadens bruttobelopp i kalendern visar också hur stor del som är semesterersättning, som en egen rad under totalen. Lönen på Lön-sidan är oförändrad.',
+  },
+  {
     id: '2026-12-21-one-pay-calculation',
     date: '2026-12-21',
     title: 'Samma lön överallt',
