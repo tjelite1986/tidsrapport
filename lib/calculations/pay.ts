@@ -8,6 +8,8 @@ import { toLocalDateString } from '../dates';
 export type { SickDayContext };
 
 export interface TimeEntryForPay {
+  /** Database id, when the caller needs per-entry results mapped back (calendar). */
+  id?: number;
   date: string;
   hours: number;
   startTime: string | null;
@@ -43,6 +45,8 @@ export interface PaySettings {
 }
 
 export interface DayPayDetail {
+  /** The TimeEntryForPay.id this detail was priced from, when provided. */
+  entryId?: number;
   date: string;
   hours: number;
   basePay: number;
@@ -163,6 +167,7 @@ export function calculateMonthlyPay(
       // VAB (vård av sjukt barn): Försäkringskassan betalar ersättningen, arbetsgivaren 0 kr.
       // Neutral mot sjukdagskedjan (varken bryter eller förlänger karens).
       days.push({
+        entryId: entry.id,
         date: entry.date,
         hours,
         basePay: 0,
@@ -193,6 +198,7 @@ export function calculateMonthlyPay(
       sickPay += daySickPay;
 
       days.push({
+        entryId: entry.id,
         date: entry.date,
         hours,
         basePay: 0,
@@ -265,6 +271,7 @@ export function calculateMonthlyPay(
     // For lager: both OB and overtime apply (they add up)
 
     days.push({
+      entryId: entry.id,
       date: entry.date,
       hours,
       basePay: dayBasePay,
