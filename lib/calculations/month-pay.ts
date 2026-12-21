@@ -77,11 +77,21 @@ export function sickDatesInMonth(
  * - vacationPay / vacationPayPaid: shared in proportion to each entry's
  *   gross-before-vacation contribution, summing to the monthly amounts.
  * - tax: the monthly tax (table or percentage, on the full monthly gross
- *   including vacation-days pay) is shared in proportion to each entry's
- *   taxable contribution (gross + paid vacation share), summing to the
- *   monthly tax. Vacation-days pay itself stays a month-level amount and
- *   is not allocated to shifts, so entry net sums to monthly net minus
- *   vacationDaysPay.
+ *   including vacation-days pay) is first split by splitMonthTax into the
+ *   part that belongs to the entries and the part that belongs to the
+ *   vacation-days pay, in proportion to their gross amounts. Only the
+ *   entry part is shared over the entries, in proportion to each entry's
+ *   taxable contribution (gross + paid vacation share), so a shift never
+ *   carries tax on semesterlön it did not earn. Vacation-days pay and its
+ *   tax stay month-level amounts: entry net plus vacationDaysNet sums to
+ *   the monthly net exactly (before display rounding; allocation itself
+ *   is unrounded, so the sums reconcile to the öre).
+ *
+ * Known limitation (C2, documented in R1, no formula change): in
+ * fixed_plus a month with no work entries shares the whole fixed salary
+ * over whatever entries exist, so a single sick/vab entry can carry the
+ * entire monthly salary in its per-entry amounts. The month totals are
+ * still the /lon amounts; only the per-entry presentation is misleading.
  *
  * Entries without an id cannot be mapped back and are skipped.
  */
@@ -99,6 +109,70 @@ export interface EntryPayAllocation {
   netPay: number;
   hourlyRate: number;
   rateOverridden: boolean;
+}
+
+/**
+ * Split the monthly tax between the entries and the vacation-days pay
+ * (semesterlön), in proportion to their gross amounts:
+ *
+ *   vacationDaysTax = tax * vacationDaysPay / grossPay
+ *   entryTax        = tax - vacationDaysTax
+ *
+ * The month tax itself is unchanged (table or percentage on the full
+ * gross, exactly as /lon computes it); this only decides which part of
+ * it a calendar shift may carry. Before R1 the whole month tax was
+ * spread over the shifts, so in a vacation month a shift could show
+ * ~27% tax — or a negative net — from tax on semesterlön.
+ */
+export interface MonthTaxSplit {
+  /** Tax belonging to the entries (grossBeforeVacation + vacationPayPaid). */
+  entryTax: number;
+  /** Tax belonging to the vacation-days pay. */
+  vacationDaysTax: number;
+  /** Vacation-days pay after its share of the tax. */
+  vacationDaysNet: number;
+}
+
+export function splitMonthTax(result: MonthlyPayResult): MonthTaxSplit {
+  const vacationDaysTax =
+    result.grossPay > 0 ? result.tax * (result.vacationDaysPay / result.grossPay) : 0;
+  return {
+    entryTax: result.tax - vacationDaysTax,
+    vacationDaysTax,
+    vacationDaysNet: result.vacationDaysPay - vacationDaysTax,
+  };
+}
+
+/**
+ * The calendar's month summary: the /lon month amounts plus the tax
+ * split, so the calendar can show semesterersättning (vacationPayPaid)
+ * as a separate "varav" row inside the gross total — counted once,
+ * never added on top — and reconcile entry net + vacationDaysNet
+ * against netPay.
+ */
+export function calendarMonthSummary(result: MonthlyPayResult) {
+  const split = splitMonthTax(result);
+  return {
+    basePay: result.basePay,
+    totalOB: result.totalOB,
+    totalOvertimePay: result.totalOvertimePay,
+    sickPay: result.sickPay,
+    grossBeforeVacation: result.grossBeforeVacation,
+    vacationPay: result.vacationPay,
+    vacationPayPaid: result.vacationPayPaid,
+    vacationDaysPay: result.vacationDaysPay,
+    vacationDaysCount: result.vacationDaysCount,
+    grossPay: result.grossPay,
+    tax: result.tax,
+    entryTax: split.entryTax,
+    vacationDaysTax: split.vacationDaysTax,
+    vacationDaysNet: split.vacationDaysNet,
+    netPay: result.netPay,
+    karensHours: result.karensHours,
+    sickDays: result.sickDays,
+    workHours: result.workHours,
+    totalHours: result.totalHours,
+  };
 }
 
 export function allocateEntryPay(
@@ -134,13 +208,15 @@ export function allocateEntryPay(
     grossOf(day) + share(result.vacationPayPaid, grossOf(day));
   const taxableTotal = result.days.reduce((sum, d) => sum + taxableOf(d), 0);
 
+  const { entryTax } = splitMonthTax(result);
+
   const allocations = new Map<number, EntryPayAllocation>();
   for (const day of result.days) {
     if (day.entryId == null) continue;
     const grossPay = grossOf(day);
     const vacationPayPaid = share(result.vacationPayPaid, grossPay);
     const taxable = grossPay + vacationPayPaid;
-    const tax = taxableTotal > 0 ? result.tax * (taxable / taxableTotal) : 0;
+    const tax = taxableTotal > 0 ? entryTax * (taxable / taxableTotal) : 0;
     allocations.set(day.entryId, {
       basePay: day.basePay + (fixedShare.get(day) ?? 0),
       obAmount: day.obResult?.totalOBAmount ?? 0,

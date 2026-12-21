@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { calculateMonthPay, allocateEntryPay, previousMonth, sickDatesInMonth } from './month-pay';
+import { calculateMonthPay, allocateEntryPay, splitMonthTax, calendarMonthSummary, previousMonth, sickDatesInMonth } from './month-pay';
 import { calculateMonthlyPay, type PaySettings, type TimeEntryForPay } from './pay';
 import { buildSickContext } from './sick-chain';
 
@@ -185,7 +185,7 @@ describe('allocateEntryPay equivalence with the monthly result', () => {
     for (const a of alloc) expect(a.tax).toBeCloseTo(7165 / 20, 9);
   });
 
-  it('vacation-days pay stays month-level: entry net sums to net minus vacationDaysPay', () => {
+  it('M1: vacation-days tax stays with the vacation pay, not on the shifts', () => {
     const settings: PaySettings = {
       ...hourly,
       workplaceType: 'none',
@@ -196,10 +196,124 @@ describe('allocateEntryPay equivalence with the monthly result', () => {
     };
     const entries = [e('2026-07-01'), e('2026-07-02')];
     const r = calculateMonthPay({ entries, settings });
+    // Month (unchanged /lon amounts): gross 1600 + 6669.05, tax 30%.
+    expect(r.grossPay).toBeCloseTo(8269.05, 9);
+    expect(r.tax).toBeCloseTo(2480.715, 9);
+    expect(r.netPay).toBeCloseTo(5788.335, 9);
     const alloc = [...allocateEntryPay(r, settings).values()];
     expect(sum(alloc.map((a) => a.grossPay))).toBeCloseTo(r.grossBeforeVacation, 9);
-    expect(sum(alloc.map((a) => a.tax))).toBeCloseTo(r.tax, 9);
-    expect(sum(alloc.map((a) => a.netPay))).toBeCloseTo(r.netPay - r.vacationDaysPay, 9);
+    // Each 800 kr shift carries only its own 30% tax: 240, net 560.
+    // Before R1 each shift carried half the whole month tax (1240.36)
+    // and showed net -440.36.
+    for (const a of alloc) {
+      expect(a.tax).toBeCloseTo(240, 9);
+      expect(a.netPay).toBeCloseTo(560, 9);
+    }
+    const split = splitMonthTax(r);
+    expect(split.entryTax).toBeCloseTo(480, 9);
+    expect(split.vacationDaysTax).toBeCloseTo(2000.715, 9);
+    expect(split.vacationDaysNet).toBeCloseTo(4668.335, 9);
+    expect(split.entryTax + split.vacationDaysTax).toBeCloseTo(r.tax, 9);
+    expect(sum(alloc.map((a) => a.tax))).toBeCloseTo(split.entryTax, 9);
+    expect(sum(alloc.map((a) => a.netPay)) + split.vacationDaysNet).toBeCloseTo(r.netPay, 9);
+  });
+
+  it('M1: one shift in a vacation month does not go negative from vacation tax', () => {
+    const settings: PaySettings = {
+      ...hourly,
+      workplaceType: 'none',
+      hourlyRate: 100,
+      vacationPayMode: 'separate',
+      vacationDaysPay: 20000,
+      vacationDaysCount: 15,
+    };
+    const entries = [e('2026-07-01')];
+    const r = calculateMonthPay({ entries, settings });
+    expect(r.grossPay).toBe(20800);
+    expect(r.tax).toBe(6240);
+    expect(r.netPay).toBe(14560);
+    const [a] = [...allocateEntryPay(r, settings).values()];
+    // Before R1: tax 6240 on the single 800 kr shift, net -5440.
+    expect(a.tax).toBeCloseTo(240, 9);
+    expect(a.netPay).toBeCloseTo(560, 9);
+    const split = splitMonthTax(r);
+    expect(split.vacationDaysTax).toBeCloseTo(6000, 9);
+    expect(a.netPay + split.vacationDaysNet).toBeCloseTo(r.netPay, 9);
+  });
+
+  it('M1: table tax in a vacation month keeps the month effective rate per shift', () => {
+    const settings: PaySettings = {
+      ...hourly,
+      workplaceType: 'none',
+      hourlyRate: 200,
+      taxMode: 'table',
+      taxTable: 32,
+      taxYear: 2026,
+      vacationDaysPay: 10000,
+      vacationDaysCount: 8,
+    };
+    const entries = ['2026-07-01','2026-07-02','2026-07-03','2026-07-06','2026-07-07'].map((d) => e(d));
+    const r = calculateMonthPay({ entries, settings });
+    const alloc = [...allocateEntryPay(r, settings).values()];
+    const split = splitMonthTax(r);
+    expect(split.entryTax + split.vacationDaysTax).toBeCloseTo(r.tax, 9);
+    expect(sum(alloc.map((a) => a.tax))).toBeCloseTo(split.entryTax, 9);
+    expect(sum(alloc.map((a) => a.netPay)) + split.vacationDaysNet).toBeCloseTo(r.netPay, 9);
+    for (const a of alloc) {
+      const taxable = a.grossPay + a.vacationPayPaid;
+      expect(a.tax / taxable).toBeCloseTo(r.tax / r.grossPay, 9);
+      expect(a.netPay).toBeGreaterThan(0);
+    }
+  });
+
+  it('M1: fixed_plus vacation month splits tax the same way', () => {
+    const settings: PaySettings = {
+      workplaceType: 'none',
+      contractLevel: '3plus',
+      taxRate: 30,
+      vacationPayRate: 12,
+      vacationPayMode: 'separate',
+      salaryMode: 'fixed_plus',
+      fixedMonthlySalary: 32000,
+      workingHoursPerMonth: 160,
+      vacationDaysPay: 10000,
+      vacationDaysCount: 8,
+    };
+    const entries = [e('2026-07-01'), e('2026-07-02')];
+    const r = calculateMonthPay({ entries, settings });
+    expect(r.grossPay).toBe(42000);
+    expect(r.tax).toBe(12600);
+    const alloc = [...allocateEntryPay(r, settings).values()];
+    const split = splitMonthTax(r);
+    expect(split.entryTax).toBeCloseTo(9600, 9);
+    expect(split.vacationDaysTax).toBeCloseTo(3000, 9);
+    expect(sum(alloc.map((a) => a.tax))).toBeCloseTo(9600, 9);
+    expect(sum(alloc.map((a) => a.netPay)) + split.vacationDaysNet).toBeCloseTo(r.netPay, 9);
+  });
+
+  it('C1: month summary shows paid vacation compensation inside gross, once', () => {
+    const settings: PaySettings = {
+      ...hourly,
+      workplaceType: 'none',
+      hourlyRate: 100,
+      vacationPayMode: 'included',
+      vacationDaysPay: 2000,
+      vacationDaysCount: 2,
+    };
+    const entries = [e('2026-07-01'), e('2026-07-02')];
+    const r = calculateMonthPay({ entries, settings });
+    const summary = calendarMonthSummary(r);
+    // 1600 work + 192 semesterersättning (12%, included) + 2000 semesterlön.
+    expect(summary.grossBeforeVacation).toBeCloseTo(1600, 9);
+    expect(summary.vacationPayPaid).toBeCloseTo(192, 9);
+    expect(summary.vacationDaysPay).toBeCloseTo(2000, 9);
+    expect(summary.grossPay).toBeCloseTo(3792, 9);
+    expect(
+      summary.grossBeforeVacation + summary.vacationPayPaid + summary.vacationDaysPay
+    ).toBeCloseTo(summary.grossPay, 9);
+    expect(summary.tax).toBeCloseTo(r.tax, 9);
+    expect(summary.netPay).toBeCloseTo(r.netPay, 9);
+    expect(summary.entryTax + summary.vacationDaysTax).toBeCloseTo(summary.tax, 9);
   });
 
   it('separate mode with inclusion: paid vacation share is in entry net', () => {
