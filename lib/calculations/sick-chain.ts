@@ -18,6 +18,9 @@ export const emptySickContext: SickDayContext = {
 
 /** Advance the chain state with a sick entry on `date` (dates must be fed in ascending order). */
 export function advanceSickChain(ctx: SickDayContext, date: string): SickDayContext {
+  // Two sick entries on the same date (a split day) are one sick day: without
+  // this the second entry counted as day 2 and escaped the karensdag.
+  if (ctx.lastSickDate === date) return ctx;
   let consecutiveSickDays = 1;
   if (ctx.lastSickDate) {
     const last = new Date(ctx.lastSickDate + 'T12:00:00');

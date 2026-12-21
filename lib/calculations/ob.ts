@@ -121,8 +121,6 @@ export function calculateOB(
   }
 
   const boundaries = workplaceType === 'butik' ? butikBoundaries : lagerBoundaries;
-  const year = parseInt(date.split('-')[0]);
-  const holidays = getHolidays(year);
   const getPercent = workplaceType === 'butik' ? getButikOBPercent : getLagerOBPercent;
 
   // Split on full clock range (no break subtraction yet)
@@ -141,7 +139,9 @@ export function calculateOB(
     }
     return {
       ...seg,
-      obPercent: getPercent(seg.startMinutes, segDate, holidays),
+      // Holidays of the segment's own year: an overnight shift over New Year
+      // must price 1 January from next year's list, not the entry year's.
+      obPercent: getPercent(seg.startMinutes, segDate, getHolidays(parseInt(segDate.split('-')[0]))),
       spanMinutes: seg.endMinutes - seg.startMinutes,
     };
   });

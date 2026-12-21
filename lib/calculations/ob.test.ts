@@ -69,3 +69,18 @@ describe('butik half-day holidays (helgdagsaftnar)', () => {
     expect(r.totalOBAmount).toBeCloseTo(0, 5);
   });
 });
+
+describe('overnight shift over New Year', () => {
+  it('prices 1 January from next year\'s holiday list (butik)', () => {
+    // 2026-12-31 22:00-24:00: half-day eve after 12:00 = 100%.
+    // 2027-01-01 00:00-02:00: Nyårsdagen, red day = 100% (was 0% with the
+    // entry year's holiday list).
+    const r = calculateOB('2026-12-31', '22:00', '02:00', 0, 100, 'butik');
+    expect(r.totalOBAmount).toBeCloseTo(400, 5);
+  });
+
+  it('prices 1 January from next year\'s holiday list (lager)', () => {
+    const r = calculateOB('2026-12-31', '22:00', '02:00', 0, 100, 'lager');
+    expect(r.totalOBAmount).toBeCloseTo(310, 5);
+  });
+});

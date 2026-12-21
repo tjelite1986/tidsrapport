@@ -64,6 +64,21 @@ describe('sick day karens', () => {
   const settings: PaySettings = { ...base, hourlyRate: 100 };
   const sickPay80 = 100 * 8 * 0.8; // 640
 
+  it('counts two sick entries on the same date as one karensdag', () => {
+    const half = (date: string): TimeEntryForPay => ({ ...entry(date, 'sick'), hours: 4 });
+    const r = calculateMonthlyPay([half('2026-06-01'), half('2026-06-01')], settings);
+    expect(r.sickPay).toBe(0);
+    expect(r.karensHours).toBe(8);
+    expect(r.sickDays).toBe(1);
+    // The next date is day 2 and pays 80% as usual.
+    const r2 = calculateMonthlyPay(
+      [half('2026-06-01'), half('2026-06-01'), entry('2026-06-02', 'sick')],
+      settings
+    );
+    expect(r2.sickPay).toBeCloseTo(sickPay80, 5);
+    expect(r2.sickDays).toBe(2);
+  });
+
   it('pays 0 for the first day (karens) and 80% from day 2', () => {
     const r = calculateMonthlyPay(
       [entry('2026-06-01', 'sick'), entry('2026-06-02', 'sick')],

@@ -179,11 +179,12 @@ export function calculateMonthlyPay(
 
     if (entry.entryType === 'sick') {
       // Återinsjuknanderegeln: a gap of up to 5 calendar days continues the period
+      const isNewSickDate = lastSickDate !== entry.date;
       ({ consecutiveSickDays, lastSickDate } = advanceSickChain(
         { consecutiveSickDays, lastSickDate },
         entry.date
       ));
-      sickDayCount++;
+      if (isNewSickDate) sickDayCount++;
       sickHours += hours;
 
       // Karensdag = first sick day gets 0
