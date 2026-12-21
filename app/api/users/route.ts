@@ -11,7 +11,8 @@ import { deleteCalendarFeedForUser } from '@/lib/calendar-feed/store';
 import { feedDb } from '@/lib/calendar-feed/server';
 import { db, sqlite } from '@/lib/db';
 import { users, salarySettings } from '@/lib/db/schema';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
+import { normalizeEmail } from '@/lib/email';
 import { hashSync } from 'bcryptjs';
 import { createDefaultProject } from '@/lib/projects/default';
 
@@ -47,11 +48,23 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Ej behörig' }, { status: 403 });
   }
 
-  const body = await req.json();
-  const { name, email, password, role, salaryType, hourlyRate, monthlySalary, overtimeRate } = body;
+  const body = await req.json().catch(() => null);
+  const { name, password, role, salaryType, hourlyRate, monthlySalary, overtimeRate } = body ?? {};
+  const email = normalizeEmail(body?.email);
 
-  if (!name || !email || !password) {
+  if (typeof name !== 'string' || !name.trim() || !email || typeof password !== 'string' || !password) {
     return NextResponse.json({ error: 'Namn, e-post och lösenord krävs' }, { status: 400 });
+  }
+  if (role && !['admin', 'user'].includes(role)) {
+    return NextResponse.json({ error: 'Ogiltig roll' }, { status: 400 });
+  }
+  if (salaryType && !['hourly', 'monthly'].includes(salaryType)) {
+    return NextResponse.json({ error: 'Ogiltig lönetyp' }, { status: 400 });
+  }
+  const existing = db.select({ id: users.id }).from(users)
+    .where(sql`lower(${users.email}) = ${email}`).get();
+  if (existing) {
+    return NextResponse.json({ error: 'E-postadressen används redan' }, { status: 400 });
   }
 
   const passwordHash = hashSync(password, 10);
@@ -60,7 +73,7 @@ export async function POST(req: NextRequest) {
     const user = db
       .insert(users)
       .values({
-        name,
+        name: name.trim(),
         email,
         passwordHash,
         role: role || 'user',
@@ -90,8 +103,12 @@ export async function PUT(req: NextRequest) {
     return NextResponse.json({ error: 'Ej behörig' }, { status: 403 });
   }
 
-  const body = await req.json();
-  const { id, name, email, role, salaryType, hourlyRate, monthlySalary, overtimeRate, password } = body;
+  const body = await req.json().catch(() => null);
+  const { id, name, role, salaryType, hourlyRate, monthlySalary, overtimeRate, password } = body ?? {};
+  const email = body?.email === undefined ? undefined : normalizeEmail(body.email);
+  if (body?.email !== undefined && !email) {
+    return NextResponse.json({ error: 'Ogiltig e-postadress' }, { status: 400 });
+  }
 
   if (!id) return NextResponse.json({ error: 'ID krävs' }, { status: 400 });
   if (role && !['admin', 'user'].includes(role)) {
@@ -99,6 +116,14 @@ export async function PUT(req: NextRequest) {
   }
   if (salaryType && !['hourly', 'monthly'].includes(salaryType)) {
     return NextResponse.json({ error: 'Ogiltig lönetyp' }, { status: 400 });
+  }
+
+  if (email) {
+    const clash = db.select({ id: users.id }).from(users)
+      .where(sql`lower(${users.email}) = ${email}`).get();
+    if (clash && clash.id !== id) {
+      return NextResponse.json({ error: 'E-postadressen används redan' }, { status: 409 });
+    }
   }
 
   const updateData: any = {};
@@ -118,7 +143,8 @@ export async function PUT(req: NextRequest) {
   try {
     const result = db.update(users).set(updateData).where(eq(users.id, id)).returning().get();
     if (!result) return NextResponse.json({ error: 'Användaren hittades inte' }, { status: 404 });
-    return NextResponse.json(result);
+    const { passwordHash: _passwordHash, ...safeUser } = result;
+    return NextResponse.json(safeUser);
   } catch (e: any) {
     if (e.message?.includes('UNIQUE')) {
       return NextResponse.json({ error: 'E-postadressen används redan' }, { status: 409 });

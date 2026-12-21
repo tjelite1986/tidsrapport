@@ -3,7 +3,8 @@ import CredentialsProvider from 'next-auth/providers/credentials';
 import { compareSync } from 'bcryptjs';
 import { db } from './db';
 import { users } from './db/schema';
-import { eq } from 'drizzle-orm';
+import { sql } from 'drizzle-orm';
+import { normalizeEmail } from './email';
 
 export const authOptions: NextAuthOptions = {
   providers: [
@@ -16,7 +17,11 @@ export const authOptions: NextAuthOptions = {
       async authorize(credentials) {
         if (!credentials?.email || !credentials?.password) return null;
 
-        const user = db.select().from(users).where(eq(users.email, credentials.email)).get();
+        const email = normalizeEmail(credentials.email);
+        if (!email) return null;
+        // Case-insensitive: rows created before emails were normalised on
+        // write may still carry mixed case.
+        const user = db.select().from(users).where(sql`lower(${users.email}) = ${email}`).get();
         if (!user) return null;
 
         const valid = compareSync(credentials.password, user.passwordHash);
