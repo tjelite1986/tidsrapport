@@ -14,8 +14,14 @@ services:
       - NEXTAUTH_URL=${NEXTAUTH_URL:-http://localhost:3000}
       # Calendar subscription links: unset/empty = nobody, ids = only those, * = everyone (see README)
       - CALENDAR_LINK_USER_IDS=${CALENDAR_LINK_USER_IDS:-}
-      # Valfritt – krävs bara för AI-bildanalys av schema
-      # - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      # Public origin the calendar feed is served from (Calendar Connect); empty = links disabled
+      - CALENDAR_FEED_ORIGIN=${CALENDAR_FEED_ORIGIN:-}
+      # Optional AI keys: schedule photo import + payslip reading (OpenRouter first)
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
+      - OPENROUTER_MODEL=${OPENROUTER_MODEL:-}
+      - CLAUDE_MODEL=${CLAUDE_MODEL:-}
+      - PAYSLIP_AI_PROVIDER=${PAYSLIP_AI_PROVIDER:-}
 
 volumes:
   tidsrapport_data:

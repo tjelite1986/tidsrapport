@@ -1,14 +1,14 @@
 {
   "name": "tidsrapport",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "Swedish time reporting and salary app for the Handels collective agreement: time entries, OB/overtime, tax tables, vacation, payslips, PWA.",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
     "test": "vitest run",
     "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:seed": "npx tsx scripts/seed.ts",
@@ -24,7 +24,23 @@
     "db:migrate-v11": "npx tsx scripts/migrate-v11.ts data/tidsrapport.db",
     "db:migrate-v12": "npx tsx scripts/migrate-v12.ts data/tidsrapport.db",
     "db:migrate-v13": "npx tsx scripts/migrate-v13.ts data/tidsrapport.db",
+    "db:migrate-v14": "npx tsx scripts/migrate-v14.ts data/tidsrapport.db",
+    "db:migrate-v15": "npx tsx scripts/migrate-v15.ts data/tidsrapport.db",
+    "db:migrate-v16": "npx tsx scripts/migrate-v16.ts data/tidsrapport.db",
     "db:migrate-v17": "npx tsx scripts/migrate-v17.ts data/tidsrapport.db",
+    "db:migrate-v18": "npx tsx scripts/migrate-v18.ts data/tidsrapport.db",
+    "db:migrate-v19": "npx tsx scripts/migrate-v19.ts data/tidsrapport.db",
+    "db:migrate-v20": "npx tsx scripts/migrate-v20.ts data/tidsrapport.db",
+    "db:migrate-v21": "npx tsx scripts/migrate-v21.ts data/tidsrapport.db",
+    "db:migrate-v22": "npx tsx scripts/migrate-v22.ts data/tidsrapport.db",
+    "db:migrate-v23": "npx tsx scripts/migrate-v23.ts data/tidsrapport.db",
+    "db:migrate-v24": "npx tsx scripts/migrate-v24.ts data/tidsrapport.db",
+    "db:migrate-v25": "npx tsx scripts/migrate-v25.ts data/tidsrapport.db",
+    "db:migrate-v26": "npx tsx scripts/migrate-v26.ts data/tidsrapport.db",
+    "db:migrate-v27": "npx tsx scripts/migrate-v27.ts data/tidsrapport.db",
+    "db:migrate-v28": "npx tsx scripts/migrate-v28.ts data/tidsrapport.db",
+    "db:migrate-v29": "npx tsx scripts/migrate-v29.ts data/tidsrapport.db",
+    "db:migrate-v30": "npx tsx scripts/migrate-v30.ts data/tidsrapport.db",
     "db:migrate-v31": "npx tsx scripts/migrate-v31.ts data/tidsrapport.db",
     "parse-tax-tables": "npx tsx scripts/parse-tax-tables.ts"
   },
@@ -55,5 +71,6 @@
     "tsx": "^4.21.0",
     "typescript": "^5.9.3",
     "vitest": "^4.1.9"
-  }
+  },
+  "private": true
 }

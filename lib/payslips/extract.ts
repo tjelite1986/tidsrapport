@@ -193,7 +193,7 @@ async function extractViaOpenRouter(
   data: Buffer,
   type: PayslipFileType,
 ): Promise<ExtractionResult> {
-  const model = process.env.OPENROUTER_MODEL ?? 'anthropic/claude-opus-5';
+  const model = process.env.OPENROUTER_MODEL || 'anthropic/claude-opus-5';
   const base64 = data.toString('base64');
 
   const filePart =
@@ -257,7 +257,7 @@ async function extractViaAnthropic(
   data: Buffer,
   type: PayslipFileType,
 ): Promise<ExtractionResult> {
-  const model = process.env.CLAUDE_MODEL ?? 'claude-opus-5';
+  const model = process.env.CLAUDE_MODEL || 'claude-opus-5';
   const base64 = data.toString('base64');
 
   const filePart =

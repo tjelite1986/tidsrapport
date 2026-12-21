@@ -31,6 +31,10 @@ Demo-databasen återställs automatiskt varje natt kl 03:00.
 - **PWA** — Installerbar som app på mobil med hårdladdningsknapp för att tvinga uppdatering
 - **AI-bildanalys** — Importera schema från foto via Anthropic API (valfritt)
 - **Flerbrukarstöd** — Varje användare ser bara sin egen data; admin hanterar konton
+- **Schemaimport** — Importera pass från foto av schemat eller via ipool-kalenderlänk (.ics), med automatisk synk som följer ändringar
+- **Kalenderhändelser** — Egna händelser (även återkommande) i kalendern bredvid passen
+- **Meddelanden och notiser** — Skicka meddelanden mellan användare; klocka för schemaändringar och appuppdateringar
+- **Calendar Connect** — Personlig prenumerationslänk (.ics) så passen syns i mobilens kalenderapp
 
 ## Stack
 
@@ -156,6 +160,10 @@ Se `.env.example` för alla tillgängliga variabler.
 | `OPENROUTER_API_KEY` | Nej | Alternativ nyckel för lönespec-avläsningen via OpenRouter; används före `ANTHROPIC_API_KEY` när båda är satta |
 | `OPENROUTER_MODEL` | Nej | Modell för lönespec-avläsningen, standard `anthropic/claude-opus-5` |
 | `CALENDAR_LINK_USER_IDS` | Nej | Who may create calendar subscription links; unset = nobody. See [Calendar Connect: who may create links](#calendar-connect-who-may-create-links) |
+| `CALENDAR_FEED_ORIGIN` | Nej | Public origin the calendar feed is served from, e.g. `https://cal.example.com`; unset = feed links disabled |
+| `PAYSLIP_AI_PROVIDER` | Nej | Force payslip AI provider: `openrouter` (default) or `anthropic` |
+| `CLAUDE_MODEL` | Nej | Anthropic model for AI reading, standard `claude-opus-5` |
+| `DEMO_MODE` | Nej | Demo instances only, never on a real installation: makes `/api/demo` hand out the seeded demo credentials |
 
 ---
 
@@ -205,7 +213,7 @@ docker compose -f docker-compose.traefik.yml up -d
 Databasen uppgraderas med versionerade migreringsscript. Vid uppgradering till en ny version av appen kan migrering krävas — se release-noterna för vilken version som gäller.
 
 ```bash
-docker exec tidsrapport npx tsx scripts/migrate-v13.ts /app/data/tidsrapport.db
+docker exec tidsrapport npx tsx scripts/migrate-v31.ts /app/data/tidsrapport.db
 ```
 
 Migreringarna körs i ordning: v2 → v3 → ... → v17. Kör bara de versioner som är nyare än din nuvarande installation.
